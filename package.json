@@ -16,6 +16,7 @@
     "worker:video": "tsx worker/video-renderer/src/index.ts",
     "worker:video:check-ffmpeg": "tsx worker/video-renderer/src/check-ffmpeg.ts",
     "worker:video:typecheck": "tsc -p worker/video-renderer/tsconfig.json --noEmit",
+    "worker:publish": "tsx --conditions=react-server worker/social-publisher/src/index.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

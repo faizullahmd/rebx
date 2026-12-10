@@ -22,25 +22,32 @@ import {
   cancelRenderJobSchema,
   createProjectSchema,
   createRenderJobSchema,
+  SOCIAL_POST_LIMITS,
   extractDefaultCameraMotion,
   extractProjectThumbnail,
   extractSceneAudioMap,
   extractSceneCameraMotionMap,
+  extractSocialPosts,
   extractThumbnailPrompt,
   extractWatermarkConfig,
   generateGeminiScriptActionSchema,
   generateSceneVoiceoverInputSchema,
+  generateSocialPostsInputSchema,
   getRenderJobSchema,
+  hasProtectedSocialPostsChanges,
   listRenderJobsSchema,
   mergeDefaultCameraMotion,
   mergeProjectThumbnail,
   mergeSceneAudioMetadata,
   mergeSceneCameraMotion,
+  mergeSocialPosts,
   mergeThumbnailPrompt,
   mergeWatermarkConfig,
   resolveSarvamLanguageCode,
+  restoreSocialPostsVersionInputSchema,
   retryRenderJobSchema,
   saveDraftSchema,
+  saveSocialPostsInputSchema,
   sceneAudioMetadataSchema,
   sceneCameraMotionSchema,
   validateRenderProjectSchema,
@@ -51,14 +58,19 @@ import {
   type GeminiScriptOutput,
   type GenerateGeminiScriptInput,
   type GenerateSceneVoiceoverInput,
+  type GenerateSocialPostsInput,
   type Language,
   type ProjectStatus,
   type ProjectThumbnailMetadata,
   type RenderJobSummary,
   type RenderValidationReport,
+  type RestoreSocialPostsVersionInput,
   type SaveDraftInput,
+  type SaveSocialPostsInput,
   type SceneAudioMetadata,
   type SceneCameraMotion,
+  type SocialPostsSnapshot,
+  type SocialPostsState,
   type Tone,
 } from "@/lib/video-studio/schemas";
 import {
@@ -87,7 +99,13 @@ import {
   buildVersionedProjectJson,
   hashNarrationText,
 } from "@/lib/video-studio/script-utils";
-import { getSourceSummary, searchSources, type SourceHit } from "@/lib/video-studio/source-adapters";
+import {
+  getFactualPropertyInfo,
+  getSourceSummary,
+  searchSources,
+  type SourceHit,
+} from "@/lib/video-studio/source-adapters";
+import { generateTemplateSocialPosts } from "@/lib/video-studio/social-posts-engine";
 import { z } from "zod";
 
 export type ActionResult<T = null> = { ok: true; data: T } | { ok: false; error: string };
@@ -1860,5 +1878,257 @@ export async function retryRenderJobAction(input: {
     revalidatePath(BASE_ROUTE);
     revalidatePath(`${BASE_ROUTE}/${parsed.projectId}`);
     return job;
+  });
+}
+
+/* ==================== 13. Template-Based Social Media Content Generation ==================== */
+
+function assertSocialPostsProjectOwnership(
+  project: { id: string; createdById: number | null },
+  admin: { id: number },
+): void {
+  if (project.createdById !== null && project.createdById !== admin.id) {
+    throw new Error("Forbidden: You do not own this video project.");
+  }
+}
+
+/**
+ * Generates deterministic, template-based social media posts (Instagram, YouTube, X)
+ * directly from the authoritative saved VideoProject and its VideoScenes.
+ *
+ * - Requires ADMIN authorization and validates project ownership.
+ * - Zero external AI API calls / zero API key dependency.
+ * - Never modifies VideoScene rows or existing video script fields.
+ * - Protects administrator edits & selected finals on regeneration by requiring
+ *   explicit confirmation and archiving previous versions.
+ */
+export async function generateSocialPostsAction(
+  input: GenerateSocialPostsInput,
+): Promise<ActionResult<{ socialPosts: SocialPostsState }>> {
+  return run(async () => {
+    const admin = await requireAdmin();
+    const parsed = generateSocialPostsInputSchema.parse(input);
+
+    const project = await prisma.videoProject.findUnique({
+      where: { id: parsed.projectId },
+      select: {
+        id: true,
+        createdById: true,
+        title: true,
+        topic: true,
+        category: true,
+        language: true,
+        sourceRefType: true,
+        sourceRefId: true,
+        metadata: true,
+        scenes: {
+          orderBy: [{ order: "asc" }, { position: "asc" }],
+          select: {
+            order: true,
+            title: true,
+            narration: true,
+          },
+        },
+      },
+    });
+
+    if (!project) {
+      throw new Error("Project not found.");
+    }
+
+    assertSocialPostsProjectOwnership(project, admin);
+
+    const existingState = extractSocialPosts(project.metadata);
+
+    if (
+      parsed.regenerate &&
+      existingState &&
+      hasProtectedSocialPostsChanges(existingState) &&
+      !parsed.confirmOverwrite
+    ) {
+      throw new Error(
+        "CONFIRM_OVERWRITE_REQUIRED: Existing social posts contain administrator edits or selected final versions. Confirm regeneration to archive them into version history and generate fresh options.",
+      );
+    }
+
+    const factualPropertyInfo = await getFactualPropertyInfo(
+      project.sourceRefType,
+      project.sourceRefId,
+    );
+
+    const nextVariantIndex =
+      parsed.regenerate && existingState ? existingState.current.variantIndex + 1 : 0;
+
+    const targetLanguage = parsed.language ?? project.language ?? "English";
+
+    const generatedSnapshot = generateTemplateSocialPosts({
+      title: project.title,
+      topic: project.topic,
+      category: project.category,
+      language: targetLanguage,
+      scenes: project.scenes,
+      factualPropertyInfo,
+      websiteUrl: parsed.websiteUrl,
+      variantIndex: nextVariantIndex,
+    });
+
+    const previousVersions: SocialPostsSnapshot[] = existingState
+      ? [
+          existingState.current,
+          ...existingState.previousVersions.filter((v) => v.id !== existingState.current.id),
+        ].slice(0, SOCIAL_POST_LIMITS.maxPreviousVersions)
+      : [];
+
+    const nextState: SocialPostsState = {
+      current: generatedSnapshot,
+      previousVersions,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await prisma.$transaction(async (tx) => {
+      const fresh = await tx.videoProject.findUnique({
+        where: { id: project.id },
+        select: { id: true, metadata: true },
+      });
+      if (!fresh) throw new Error("Project not found.");
+
+      const nextMetadata = mergeSocialPosts(fresh.metadata, nextState);
+      await tx.videoProject.update({
+        where: { id: project.id },
+        data: {
+          metadata: nextMetadata as Prisma.InputJsonValue,
+        },
+      });
+    }, STUDIO_TRANSACTION_OPTIONS);
+
+    revalidatePath(`${BASE_ROUTE}/${parsed.projectId}`);
+    return { socialPosts: nextState };
+  });
+}
+
+/**
+ * Persists administrator edits and "Select as Final" choices for Social Posts
+ * inside VideoProject.metadata without altering video scripts or scenes.
+ */
+export async function saveSocialPostsAction(
+  input: SaveSocialPostsInput,
+): Promise<ActionResult<{ socialPosts: SocialPostsState }>> {
+  return run(async () => {
+    const admin = await requireAdmin();
+    const parsed = saveSocialPostsInputSchema.parse(input);
+
+    // Validate selectedFinal IDs refer to valid options in current snapshot
+    const { selectedFinal, instagram, youtube, x } = parsed.current;
+    if (selectedFinal.instagram && !instagram.some((o) => o.id === selectedFinal.instagram)) {
+      throw new Error("Selected final Instagram option does not exist.");
+    }
+    if (selectedFinal.youtube && !youtube.some((o) => o.id === selectedFinal.youtube)) {
+      throw new Error("Selected final YouTube option does not exist.");
+    }
+    if (selectedFinal.x && !x.some((o) => o.id === selectedFinal.x)) {
+      throw new Error("Selected final X option does not exist.");
+    }
+
+    const project = await prisma.videoProject.findUnique({
+      where: { id: parsed.projectId },
+      select: { id: true, createdById: true, metadata: true },
+    });
+
+    if (!project) {
+      throw new Error("Project not found.");
+    }
+
+    assertSocialPostsProjectOwnership(project, admin);
+
+    const existingState = extractSocialPosts(project.metadata);
+    const nextState: SocialPostsState = {
+      current: parsed.current,
+      previousVersions: existingState?.previousVersions ?? [],
+      updatedAt: new Date().toISOString(),
+    };
+
+    await prisma.$transaction(async (tx) => {
+      const fresh = await tx.videoProject.findUnique({
+        where: { id: project.id },
+        select: { id: true, metadata: true },
+      });
+      if (!fresh) throw new Error("Project not found.");
+
+      const nextMetadata = mergeSocialPosts(fresh.metadata, nextState);
+      await tx.videoProject.update({
+        where: { id: project.id },
+        data: {
+          metadata: nextMetadata as Prisma.InputJsonValue,
+        },
+      });
+    }, STUDIO_TRANSACTION_OPTIONS);
+
+    revalidatePath(`${BASE_ROUTE}/${parsed.projectId}`);
+    return { socialPosts: nextState };
+  });
+}
+
+/**
+ * Restores a previously archived Social Posts version while archiving the active version,
+ * ensuring administrator edits and earlier generations are never lost.
+ */
+export async function restoreSocialPostsVersionAction(
+  input: RestoreSocialPostsVersionInput,
+): Promise<ActionResult<{ socialPosts: SocialPostsState }>> {
+  return run(async () => {
+    const admin = await requireAdmin();
+    const parsed = restoreSocialPostsVersionInputSchema.parse(input);
+
+    const project = await prisma.videoProject.findUnique({
+      where: { id: parsed.projectId },
+      select: { id: true, createdById: true, metadata: true },
+    });
+
+    if (!project) {
+      throw new Error("Project not found.");
+    }
+
+    assertSocialPostsProjectOwnership(project, admin);
+
+    const existingState = extractSocialPosts(project.metadata);
+    if (!existingState) {
+      throw new Error("No saved social posts found for this project.");
+    }
+
+    const target = existingState.previousVersions.find((v) => v.id === parsed.versionId);
+    if (!target) {
+      throw new Error("Requested social posts version not found.");
+    }
+
+    const remainingHistory = existingState.previousVersions.filter((v) => v.id !== parsed.versionId);
+    const nextPrevious = [
+      existingState.current,
+      ...remainingHistory.filter((v) => v.id !== existingState.current.id),
+    ].slice(0, SOCIAL_POST_LIMITS.maxPreviousVersions);
+
+    const nextState: SocialPostsState = {
+      current: target,
+      previousVersions: nextPrevious,
+      updatedAt: new Date().toISOString(),
+    };
+
+    await prisma.$transaction(async (tx) => {
+      const fresh = await tx.videoProject.findUnique({
+        where: { id: project.id },
+        select: { id: true, metadata: true },
+      });
+      if (!fresh) throw new Error("Project not found.");
+
+      const nextMetadata = mergeSocialPosts(fresh.metadata, nextState);
+      await tx.videoProject.update({
+        where: { id: project.id },
+        data: {
+          metadata: nextMetadata as Prisma.InputJsonValue,
+        },
+      });
+    }, STUDIO_TRANSACTION_OPTIONS);
+
+    revalidatePath(`${BASE_ROUTE}/${parsed.projectId}`);
+    return { socialPosts: nextState };
   });
 }

@@ -6,6 +6,7 @@ import {
   extractProjectThumbnail,
   extractSceneAudioMap,
   extractSceneCameraMotionMap,
+  extractSocialPosts,
   extractThumbnailPrompt,
   extractWatermarkConfig,
   type AspectRatio,
@@ -19,6 +20,7 @@ import {
   type RenderJobStatus,
   type RenderJobSummary,
   type SceneCameraMotion,
+  type SocialPostsState,
   type Tone,
   type WatermarkConfig,
 } from "@/lib/video-studio/schemas";
@@ -158,6 +160,7 @@ export async function getProjectsDashboard(
             createdAt: new Date(latestRenderRow.createdAt).toISOString(),
           }
         : null,
+      socialPosts: extractSocialPosts(p.metadata) as SocialPostsState | null,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
     };
@@ -244,6 +247,7 @@ export async function getProjectWithScenes(id: string) {
       watermark,
       customThumbnail: extractProjectThumbnail(p.metadata),
       thumbnailPrompt: extractThumbnailPrompt(p.metadata),
+      socialPosts: extractSocialPosts(p.metadata) as SocialPostsState | null,
       createdAt: p.createdAt,
       updatedAt: p.updatedAt,
     },

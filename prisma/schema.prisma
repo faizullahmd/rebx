@@ -210,6 +210,10 @@ model User {
   shortlists            Shortlist[]             @relation("CustomerShortlists")
   videoProjects         VideoProject[]
   videoRenderJobs       VideoRenderJob[]        @relation("VideoRenderJobCreator")
+  socialMediaAccounts   SocialMediaAccount[]    @relation("AdminSocialMediaAccounts")
+  oauthStates           OAuthState[]            @relation("AdminOAuthStates")
+  adminSocialPublishJobs  SocialPublishJob[]        @relation("AdminInitiatedSocialPublishJobs")
+  adminPublishResolutions SocialPublishResolution[] @relation("AdminResolutions")
 
   @@index([role])
 }
@@ -840,6 +844,7 @@ model VideoProject {
   scenes         VideoScene[]
   versions       VideoVersion[]
   renderJobs     VideoRenderJob[]
+  socialPublishJobs SocialPublishJob[] @relation("VideoProjectSocialPublishJobs")
   approvedAt     DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
@@ -880,6 +885,7 @@ model VideoRenderJob {
   cancelledAt      DateTime?
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
+  socialPublishJobs SocialPublishJob[]  @relation("VideoRenderJobSocialPublishJobs")
 
   @@index([projectId, createdAt])
   @@index([projectId, status])
@@ -921,3 +927,201 @@ model VideoVersion {
 
   @@index([projectId, createdAt])
 }
+
+enum SocialPlatform {
+  INSTAGRAM
+  FACEBOOK
+  YOUTUBE
+  X
+}
+
+enum SocialConnectionStatus {
+  CONNECTED
+  DISCONNECTED
+  EXPIRED
+  REVOKED
+}
+
+model SocialMediaAccount {
+  id                    String                 @id @default(cuid())
+  platform              SocialPlatform
+  status                SocialConnectionStatus @default(DISCONNECTED)
+  connectedByAdminId    Int
+  connectedByAdmin      User                   @relation("AdminSocialMediaAccounts", fields: [connectedByAdminId], references: [id], onDelete: Cascade)
+  platformAccountId     String?                @db.VarChar(255)
+  platformAccountName   String?                @db.VarChar(255)
+  platformAccountHandle String?                @db.VarChar(255)
+  encryptedAccessToken  String?                @db.Text
+  encryptedRefreshToken String?                @db.Text
+  tokenExpiresAt        DateTime?
+  scopes                String?                @db.Text
+  metadata              Json?
+  connectedAt           DateTime?
+  disconnectedAt        DateTime?
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+  socialPublishJobs     SocialPublishJob[]     @relation("SocialAccountSocialPublishJobs")
+
+  @@unique([connectedByAdminId, platform])
+  @@index([platform, status])
+  @@index([connectedByAdminId, status])
+}
+
+model OAuthState {
+  id          String         @id @default(cuid())
+  state       String         @unique @db.VarChar(128)
+  platform    SocialPlatform
+  adminId     Int
+  admin       User           @relation("AdminOAuthStates", fields: [adminId], references: [id], onDelete: Cascade)
+  redirectUri String         @db.VarChar(512)
+  metadata    Json?
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime       @default(now())
+
+  @@index([state])
+  @@index([adminId, platform])
+  @@index([expiresAt])
+}
+
+enum SocialPublishJobStatus {
+  PENDING
+  CLAIMED
+  PROCESSING
+  PUBLISHED
+  FAILED
+  CANCELLED
+  UNKNOWN_OUTCOME
+}
+
+enum SocialPublishAttemptStatus {
+  CLAIMED
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  ABORTED_AMBIGUOUS
+}
+
+enum PublishResolutionType {
+  CONFIRMED_NOT_PUBLISHED_RETRY
+  RESOLVE_AS_PUBLISHED
+}
+
+enum PublishVerificationType {
+  API_VERIFIED
+  ADMIN_ATTESTED
+}
+
+model SocialPublishJob {
+  id                             String                 @id @default(cuid())
+
+  publishRequestId               String                 @unique @db.VarChar(128)
+  activeLockKey                  String?                @unique @db.VarChar(128)
+  contentHash                    String                 @db.VarChar(64)
+
+  projectId                      String?
+  project                        VideoProject?          @relation("VideoProjectSocialPublishJobs", fields: [projectId], references: [id], onDelete: SetNull)
+  
+  renderJobId                    String?
+  renderJob                      VideoRenderJob?        @relation("VideoRenderJobSocialPublishJobs", fields: [renderJobId], references: [id], onDelete: SetNull)
+  
+  socialAccountId                String?
+  socialAccount                  SocialMediaAccount?    @relation("SocialAccountSocialPublishJobs", fields: [socialAccountId], references: [id], onDelete: SetNull)
+  
+  initiatedByAdminId             Int?
+  initiatedByAdmin               User?                  @relation("AdminInitiatedSocialPublishJobs", fields: [initiatedByAdminId], references: [id], onDelete: SetNull)
+
+  historicalPlatform             SocialPlatform
+  historicalAccountName          String                 @db.VarChar(255)
+  historicalAccountHandle        String?                @db.VarChar(255)
+  historicalAdminName            String?                @db.VarChar(255)
+  historicalAdminEmail           String?                @db.VarChar(255)
+  historicalProjectTitle         String                 @db.VarChar(255)
+  historicalVideoDuration        Int?
+  historicalVideoAspectRatio     String?                @db.VarChar(32)
+
+  contentSnapshot                Json
+
+  status                         SocialPublishJobStatus @default(PENDING)
+  currentAttemptNumber           Int                    @default(1)
+  progress                       Int                    @default(0)
+  stage                          String?                @db.VarChar(120)
+
+  verificationType               PublishVerificationType?
+  platformPostId                 String?                @db.VarChar(255)
+  publishedUrl                   String?                @db.VarChar(1024)
+
+  workerId                       String?                @db.VarChar(120)
+  leaseVersion                   Int                    @default(1)
+  leaseExpiresAt                 DateTime?
+  lastHeartbeatAt                DateTime?
+  retryCount                     Int                    @default(0)
+  maxRetries                     Int                    @default(3)
+
+  isDeleted                      Boolean                @default(false)
+  deletedAt                      DateTime?
+
+  attempts                       SocialPublishAttempt[]
+  resolutions                    SocialPublishResolution[]
+
+  startedAt                      DateTime?
+  completedAt                    DateTime?
+  createdAt                      DateTime               @default(now())
+  updatedAt                      DateTime               @updatedAt
+
+  @@index([projectId, createdAt])
+  @@index([renderJobId])
+  @@index([socialAccountId, status])
+  @@index([initiatedByAdminId, status])
+  @@index([status, leaseExpiresAt])
+  @@index([historicalPlatform, status])
+  @@index([isDeleted])
+}
+
+model SocialPublishAttempt {
+  id                             String                      @id @default(cuid())
+  jobId                          String
+  job                            SocialPublishJob            @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  attemptNumber                  Int
+  workerId                       String                      @db.VarChar(120)
+  status                         SocialPublishAttemptStatus  @default(CLAIMED)
+
+  dispatchOperation              String?                     @db.VarChar(64)
+  dispatchedAt                   DateTime?
+  platformExternalId             String?                     @db.VarChar(255)
+  encryptedSessionData           String?                     @db.Text
+
+  errorMessage                   String?                     @db.Text
+  errorDetails                   Json?
+  platformPostId                 String?                     @db.VarChar(255)
+  publishedUrl                   String?                     @db.VarChar(1024)
+
+  startedAt                      DateTime                    @default(now())
+  completedAt                    DateTime?
+
+  @@unique([jobId, attemptNumber])
+  @@index([jobId, status])
+  @@index([workerId, startedAt])
+}
+
+model SocialPublishResolution {
+  id                             String                   @id @default(cuid())
+  jobId                          String
+  job                            SocialPublishJob         @relation(fields: [jobId], references: [id], onDelete: Restrict)
+  
+  resolvedByAdminId              Int?
+  resolvedByAdmin                User?                    @relation("AdminResolutions", fields: [resolvedByAdminId], references: [id], onDelete: SetNull)
+  historicalResolvedByAdminName  String?                  @db.VarChar(255)
+
+  resolutionType                 PublishResolutionType
+  verificationType               PublishVerificationType?
+  suppliedPostUrlOrId            String?                  @db.VarChar(1024)
+  resolutionNotes                String                   @db.Text
+  attemptNumberAtResolution      Int
+
+  createdAt                      DateTime                 @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([resolvedByAdminId])
+}
+

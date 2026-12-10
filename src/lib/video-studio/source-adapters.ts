@@ -7,6 +7,7 @@ import {
   type ContentIdea,
   type SourceHit,
 } from "./schemas";
+import type { FactualPropertyInfo } from "./social-posts-engine";
 
 export { REBX_CONTENT_IDEAS, type ContentIdea, type SourceHit };
 
@@ -107,5 +108,63 @@ export async function getSourceSummary(type: string, id: string): Promise<{ titl
   }
 
   return { title: "", summary: "" };
+}
+
+/**
+ * Extracts verified, public-only factual property attributes for a linked listing.
+ * Never exposes owner contact info, internal user IDs, or private notes.
+ */
+export async function getFactualPropertyInfo(
+  type: string | null | undefined,
+  id: string | null | undefined,
+): Promise<FactualPropertyInfo | null> {
+  if (!type || !id || type.toUpperCase() !== "LISTING") return null;
+  const numericId = Number(id);
+  if (!Number.isInteger(numericId) || numericId <= 0) return null;
+
+  const listing = await prisma.listing.findUnique({
+    where: { id: numericId },
+    select: {
+      title: true,
+      addressLine: true,
+      city: true,
+      state: true,
+      price: true,
+      currency: true,
+      priceDisplay: true,
+      priceOnRequest: true,
+      transactionType: true,
+      propertyCategory: true,
+      propertyType: true,
+      bedrooms: true,
+      bathrooms: true,
+      areaSqFt: true,
+    },
+  });
+
+  if (!listing) return null;
+
+  const locationParts = [listing.addressLine, listing.city, listing.state].filter(Boolean);
+  const priceFormatted = formatListingPrice(
+    listing.price,
+    listing.currency || "INR",
+    listing.priceDisplay,
+    listing.priceOnRequest,
+  );
+  const propertyType = [listing.propertyCategory, listing.propertyType]
+    .filter(Boolean)
+    .join(" - ")
+    .replace(/_/g, " ");
+
+  return {
+    title: listing.title,
+    location: locationParts.length > 0 ? locationParts.join(", ") : null,
+    price: priceFormatted || null,
+    transactionType: listing.transactionType ?? null,
+    propertyType: propertyType || null,
+    areaSqFt: listing.areaSqFt ?? null,
+    beds: listing.bedrooms ?? null,
+    baths: listing.bathrooms ?? null,
+  };
 }
 

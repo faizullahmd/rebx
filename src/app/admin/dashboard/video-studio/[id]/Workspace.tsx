@@ -41,6 +41,7 @@ import {
   type RenderValidationReport,
   type SarvamAudioFormat,
   type SceneCameraMotion,
+  type SocialPostsState,
   type Tone,
   type VersionedProjectJson,
   type WatermarkConfig,
@@ -84,6 +85,7 @@ import {
   validateProjectRenderReadinessAction,
 } from "@/lib/actions/video-studio";
 import type { ProjectVersionSummary } from "@/lib/data/video-studio";
+import SocialPostsPanel from "./SocialPostsPanel";
 
 type Props = {
   project: {
@@ -103,6 +105,7 @@ type Props = {
     thumbnailPrompt?: string;
     defaultCameraMotion?: SceneCameraMotion;
     watermark?: WatermarkConfig;
+    socialPosts?: SocialPostsState | null;
     createdAt: Date;
     updatedAt: Date;
   };
@@ -257,7 +260,7 @@ export default function Workspace({
   const [dragFromIndex, setDragFromIndex] = useState<number | null>(null);
 
   // Modals & Panels
-  const [viewMode, setViewMode] = useState<"edit" | "flow" | "json" | "history" | "renders">("edit");
+  const [viewMode, setViewMode] = useState<"edit" | "flow" | "json" | "history" | "renders" | "social">("edit");
   const [showBulkUpload, setShowBulkUpload] = useState(false);
   const [bulkFiles, setBulkFiles] = useState<File[]>([]);
   const [bulkProgress, setBulkProgress] = useState<BulkUploadProgress | null>(null);
@@ -289,7 +292,14 @@ export default function Workspace({
     project.customThumbnail ?? null,
   );
   const [thumbnailPrompt, setThumbnailPrompt] = useState<string>(project.thumbnailPrompt || "");
+
+  // Social Posts State (Phases 1-11)
+  const [socialPostsState, setSocialPostsState] = useState<SocialPostsState | null>(
+    project.socialPosts ?? null,
+  );
   const [thumbnailPromptCopied, setThumbnailPromptCopied] = useState(false);
+  const [copiedPromptKey, setCopiedPromptKey] = useState<string | null>(null);
+  const copiedPromptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [thumbnailFile, setThumbnailFile] = useState<File | null>(null);
   const [thumbnailUploading, setThumbnailUploading] = useState(false);
   const [thumbnailError, setThumbnailError] = useState<string | null>(null);
@@ -920,10 +930,19 @@ export default function Workspace({
 
   /* ---------- Helpers ---------- */
 
-  async function copyText(text: string, label: string) {
+  async function copyText(text: string, label: string, copiedKey?: string) {
     try {
       await navigator.clipboard.writeText(text);
       setSuccessMessage(`${label} copied to clipboard.`);
+      if (copiedKey) {
+        if (copiedPromptTimerRef.current) {
+          clearTimeout(copiedPromptTimerRef.current);
+        }
+        setCopiedPromptKey(copiedKey);
+        copiedPromptTimerRef.current = setTimeout(() => {
+          setCopiedPromptKey((cur) => (cur === copiedKey ? null : cur));
+        }, 2000);
+      }
     } catch {
       setErrorMessage("Could not copy automatically. Please copy manually.");
     }
@@ -1402,6 +1421,9 @@ export default function Workspace({
           </button>
           <button type="button" onClick={() => setViewMode("renders")} className={tabStyle(viewMode === "renders")}>
             Render Jobs ({renderJobs.length})
+          </button>
+          <button type="button" onClick={() => setViewMode("social")} className={tabStyle(viewMode === "social")}>
+            Social Posts
           </button>
         </div>
       </div>
@@ -2140,10 +2162,16 @@ export default function Workspace({
                   <label className={labelStyle}>Image Generation Prompt</label>
                   <button
                     type="button"
-                    onClick={() => copyText(selectedScene.imagePrompt, "Image prompt")}
-                    className="text-xs underline text-neutral-600 hover:text-neutral-900"
+                    onClick={() =>
+                      copyText(selectedScene.imagePrompt, "Image prompt", `scene-${selectedScene.id}`)
+                    }
+                    className={`text-xs cursor-pointer ${
+                      copiedPromptKey === `scene-${selectedScene.id}`
+                        ? "font-semibold text-emerald-600"
+                        : "underline text-neutral-600 hover:text-neutral-900"
+                    }`}
                   >
-                    Copy Prompt
+                    {copiedPromptKey === `scene-${selectedScene.id}` ? "Copied" : "Copy Prompt"}
                   </button>
                 </div>
                 <textarea
@@ -2960,10 +2988,14 @@ export default function Workspace({
                     <span className="text-neutral-300">•</span>
                     <button
                       type="button"
-                      onClick={() => copyText(s.imagePrompt, "Image prompt")}
-                      className="text-xs text-neutral-600 underline hover:text-neutral-900"
+                      onClick={() => copyText(s.imagePrompt, "Image prompt", `all-scene-${s.id}`)}
+                      className={`text-xs cursor-pointer ${
+                        copiedPromptKey === `all-scene-${s.id}`
+                          ? "font-semibold text-emerald-600"
+                          : "text-neutral-600 underline hover:text-neutral-900"
+                      }`}
                     >
-                      Copy Prompt
+                      {copiedPromptKey === `all-scene-${s.id}` ? "Copied" : "Copy Prompt"}
                     </button>
                   </div>
                 </div>
@@ -3437,7 +3469,32 @@ export default function Workspace({
               </ul>
             )}
           </div>
+
+          <div className={`${card} p-4 flex flex-wrap items-center justify-between gap-3 bg-neutral-50`}>
+            <div>
+              <h3 className="text-xs font-bold text-neutral-900">Social Media Content</h3>
+              <p className="text-[11px] text-neutral-600 mt-0.5">
+                Generate ready-to-copy Instagram captions, YouTube titles/descriptions/tags, and X posts directly from
+                your saved script.
+              </p>
+            </div>
+            <button type="button" onClick={() => setViewMode("social")} className={btnPrimary}>
+              Open Social Posts
+            </button>
+          </div>
         </div>
+      )}
+
+      {viewMode === "social" && (
+        <SocialPostsPanel
+          projectId={project.id}
+          projectTitle={title}
+          latestRenderJob={latestRenderJob}
+          projectLanguage={language}
+          initialSocialPosts={socialPostsState}
+          hasUnsavedScriptChanges={isDirty}
+          onSocialPostsChange={setSocialPostsState}
+        />
       )}
 
       {/* Bottom Sticky Action Bar */}
