@@ -1,5 +1,4 @@
 import { formatListingPrice } from "@/lib/price";
-import { getGoogleMapsSearchUrl } from "@/lib/maps";
 import { PROPERTY_TYPE_LABELS, FACING_LABELS } from "@/lib/property-taxonomy";
 import type { FacingDirection, PropertyType } from "@prisma/client";
 
@@ -46,6 +45,7 @@ export interface PitchToggles {
 /**
  * Builds an absolute listing URL with tracked UTM parameters:
  * ?utm_source=whatsapp&utm_medium=agent_share
+ * Retained for backward compatibility.
  */
 export function buildListingShareUrl(baseUrl: string, slug: string): string {
   const cleanBase = (baseUrl || "https://rebx.app").replace(/\/+$/, "");
@@ -53,6 +53,24 @@ export function buildListingShareUrl(baseUrl: string, slug: string): string {
   url.searchParams.set("utm_source", "whatsapp");
   url.searchParams.set("utm_medium", "agent_share");
   return url.toString();
+}
+
+/**
+ * Builds the short property details URL:
+ * https://rebx.app/p/[slug]
+ */
+export function buildShortListingUrl(baseUrl: string, slug: string): string {
+  const cleanBase = (baseUrl || "https://rebx.app").replace(/\/+$/, "");
+  return `${cleanBase}/p/${encodeURIComponent(slug)}`;
+}
+
+/**
+ * Builds the short property location URL:
+ * https://rebx.app/map/[slug]
+ */
+export function buildShortMapUrl(baseUrl: string, slug: string): string {
+  const cleanBase = (baseUrl || "https://rebx.app").replace(/\/+$/, "");
+  return `${cleanBase}/map/${encodeURIComponent(slug)}`;
 }
 
 /**
@@ -163,27 +181,16 @@ export function buildWhatsAppPitch({
     reraLine = `✅ RERA: ${listing.reraId.trim()}`;
   }
 
-  // Line 7: 👉 Full details & photos: {listing url}
+  // Line 7: 👉 Full details & photos: {short listing url}
   // Placed FIRST before map link so WhatsApp generates the preview card for REBX!
-  const listingUrl = buildListingShareUrl(baseUrl, listing.slug);
-  const urlLine = `👉 Full details & photos: ${listingUrl}`;
+  const shortListingUrl = buildShortListingUrl(baseUrl, listing.slug);
+  const urlLine = `👉 Full details & photos: ${shortListingUrl}`;
 
-  // Line 8: 🗺 Location: {map link}
+  // Line 8: 🗺 Location: {short map link}
   let mapLine: string | null = null;
-  if (activeToggles.mapLink) {
-    const searchUrl = getGoogleMapsSearchUrl({
-      title: listing.title,
-      latitude: listing.latitude,
-      longitude: listing.longitude,
-      addressLine: listing.addressLine,
-      city: listing.city,
-      state: listing.state,
-      country: listing.country,
-      postalCode: listing.postalCode,
-    });
-    if (searchUrl) {
-      mapLine = `🗺 Location: ${searchUrl}`;
-    }
+  if (activeToggles.mapLink && listing.slug) {
+    const shortMapUrl = buildShortMapUrl(baseUrl, listing.slug);
+    mapLine = `🗺 Location: ${shortMapUrl}`;
   }
 
   // Line 9: 📞 {agent name}: {agent phone}

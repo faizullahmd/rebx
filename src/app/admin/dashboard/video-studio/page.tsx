@@ -1,30 +1,78 @@
+import { requireRole } from "@/lib/session";
 import { getProjectsDashboard } from "@/lib/data/video-studio";
-import ProjectDashboardClient from "./ProjectDashboardClient";
+import { listSocialMediaAccounts } from "@/lib/data/social-accounts";
+import { listSocialPublishJobs } from "@/lib/data/social-publishing";
+import VideoStudioWorkspace from "./VideoStudioWorkspace";
+import type { SafeSocialPublishHistoryItem } from "./PublishingHistoryTab";
+
+export const metadata = {
+  title: "AI Video Studio | REBX Admin",
+  description: "AI video generation, social channels, and multi-platform publishing",
+};
 
 export default async function VideoStudioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ status?: string; sort?: string; q?: string }>;
+  searchParams: Promise<{
+    tab?: string;
+    status?: string;
+    sort?: string;
+    q?: string;
+    [key: string]: string | string[] | undefined;
+  }>;
 }) {
+  const admin = await requireRole("ADMIN");
   const sp = await searchParams;
-  const status = sp.status ?? "ALL";
-  const sort = sp.sort === "created" ? "created" : "updated";
-  const q = sp.q ?? "";
 
-  const { counts, projects } = await getProjectsDashboard({
-    status,
-    sort,
-    q,
-  });
+  const rawTab = typeof sp.tab === "string" ? sp.tab : "projects";
+  const status = typeof sp.status === "string" ? sp.status : "ALL";
+  const sort = sp.sort === "created" ? "created" : "updated";
+  const q = typeof sp.q === "string" ? sp.q : "";
+
+  // Concurrently load video projects dashboard and connected brand social accounts
+  const [dashboardData, accounts, publishJobsResult] = await Promise.all([
+    getProjectsDashboard({
+      status,
+      sort,
+      q,
+    }),
+    listSocialMediaAccounts(admin.id),
+    listSocialPublishJobs({ take: 100 }).catch((err) => {
+      console.warn("Failed to load publish jobs:", err?.message || err);
+      return { jobs: [], total: 0 };
+    }),
+  ]);
+
+  // Sanitize publishing job history items: strip worker leases, locks, internal hashes, and encrypted data
+  const sanitizedPublishJobs: SafeSocialPublishHistoryItem[] = publishJobsResult.jobs.map((job) => ({
+    id: job.id,
+    projectId: job.projectId,
+    historicalPlatform: job.historicalPlatform,
+    historicalProjectTitle: job.historicalProjectTitle,
+    status: job.status,
+    currentAttemptNumber: job.currentAttemptNumber,
+    maxRetries: job.maxRetries,
+    publishedUrl: job.publishedUrl,
+    platformPostId: job.platformPostId,
+    createdAt: job.createdAt,
+  }));
 
   return (
-    <ProjectDashboardClient
-      counts={counts}
-      projects={projects}
+    <VideoStudioWorkspace
+      initialTab={rawTab}
+      counts={dashboardData.counts}
+      projects={dashboardData.projects}
       currentStatus={status}
       currentSort={sort}
       searchQuery={q}
+      accounts={accounts}
+      publishJobs={sanitizedPublishJobs}
+      totalPublishJobs={publishJobsResult.total}
+      currentAdmin={{
+        id: admin.id,
+        name: admin.name,
+        email: admin.email,
+      }}
     />
   );
 }
-

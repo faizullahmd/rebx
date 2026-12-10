@@ -1364,3 +1364,383 @@ export const workerRecoverLeasesSchema = z.object({
 
 export type WorkerRecoverLeasesInput = z.output<typeof workerRecoverLeasesSchema>;
 
+/* ---------- Template-Based Social Media Content Generation ---------- */
+
+export const SOCIAL_POST_PLATFORMS = ["instagram", "facebook", "youtube", "x"] as const;
+export type SocialPostPlatform = (typeof SOCIAL_POST_PLATFORMS)[number];
+
+export const SOCIAL_POST_PLATFORM_LABELS: Record<SocialPostPlatform, string> = {
+  instagram: "Instagram",
+  facebook: "Facebook",
+  youtube: "YouTube",
+  x: "X (Twitter)",
+};
+
+export const SOCIAL_TEMPLATE_SUPPORTED_LANGUAGES = ["English"] as const;
+
+export type SocialTemplateSupportedLanguage = (typeof SOCIAL_TEMPLATE_SUPPORTED_LANGUAGES)[number];
+
+export const INSTAGRAM_OPTION_STYLES = [
+  "educational",
+  "question_hook",
+  "short_engaging",
+] as const;
+export type InstagramOptionStyle = (typeof INSTAGRAM_OPTION_STYLES)[number];
+
+export const FACEBOOK_OPTION_STYLES = [
+  "educational",
+  "community_discussion",
+  "short_highlight",
+] as const;
+export type FacebookOptionStyle = (typeof FACEBOOK_OPTION_STYLES)[number];
+
+export const YOUTUBE_OPTION_STYLES = [
+  "informative_guide",
+  "question_curiosity",
+  "key_takeaways",
+] as const;
+export type YouTubeOptionStyle = (typeof YOUTUBE_OPTION_STYLES)[number];
+
+export const X_OPTION_STYLES = [
+  "educational",
+  "question_based",
+  "attention_grabbing",
+] as const;
+export type XOptionStyle = (typeof X_OPTION_STYLES)[number];
+
+export const SOCIAL_POST_LIMITS = {
+  instagramCaptionMax: 2200,
+  instagramHashtagsMax: 15,
+  youtubeTitleMax: 100,
+  youtubeDescriptionMax: 5000,
+  youtubeTagsMax: 15,
+  xPostMax: 280,
+  xUrlWeight: 23,
+  maxPreviousVersions: 10,
+} as const;
+
+/**
+ * Strips NUL bytes and non-printable control chars (preserving newlines/tabs)
+ * so persisted and rendered social copy is always safe and clean.
+ */
+export function sanitizeSocialText(raw: string): string {
+  return raw
+    .replace(/\u0000/g, "")
+    .replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/\r\n/g, "\n")
+    .trim();
+}
+
+/**
+ * Sanitizes a hashtag into safe `#Word` format without spaces or HTML/control characters.
+ */
+export function sanitizeHashtag(raw: string): string {
+  const cleaned = sanitizeSocialText(raw)
+    .replace(/^#+/, "")
+    .replace(/[^\p{L}\p{N}_]/gu, "");
+  return cleaned ? `#${cleaned}` : "";
+}
+
+/**
+ * Computes effective X (Twitter) character count where any http(s) URL counts as 23 chars.
+ */
+export function countXPostCharacters(text: string): number {
+  const normalized = text.replace(/\r\n/g, "\n");
+  const urlRegex = /https?:\/\/[^\s]+/gi;
+  let total = 0;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = urlRegex.exec(normalized)) !== null) {
+    const before = normalized.slice(lastIdx, match.index);
+    total += Array.from(before).length;
+    total += SOCIAL_POST_LIMITS.xUrlWeight;
+    lastIdx = match.index + match[0].length;
+  }
+
+  const tail = normalized.slice(lastIdx);
+  total += Array.from(tail).length;
+  return total;
+}
+
+/**
+ * Combines Instagram option fields into a ready-to-copy full caption string.
+ */
+export function formatInstagramFullCaption(option: {
+  hook: string;
+  body: string;
+  cta: string;
+  hashtags: readonly string[];
+  fullCaption?: string | null;
+}): string {
+  if (typeof option.fullCaption === "string" && option.fullCaption.trim().length > 0) {
+    return option.fullCaption.trim();
+  }
+  const parts = [option.hook.trim(), option.body.trim(), option.cta.trim()].filter(Boolean);
+  const hashLine = option.hashtags
+    .map((h) => sanitizeHashtag(h))
+    .filter(Boolean)
+    .join(" ");
+  if (hashLine) {
+    parts.push(hashLine);
+  }
+  return parts.join("\n\n");
+}
+
+export const instagramPostOptionSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  style: z.enum(INSTAGRAM_OPTION_STYLES),
+  styleLabel: z.string().trim().min(1).max(80),
+  hook: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "Instagram hook cannot be empty.")
+    .refine((v) => v.length <= 500, "Instagram hook is too long."),
+  body: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "Instagram caption body cannot be empty.")
+    .refine((v) => v.length <= 1600, "Instagram caption body is too long."),
+  cta: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "Instagram call to action cannot be empty.")
+    .refine((v) => v.length <= 400, "Instagram CTA is too long."),
+  hashtags: z
+    .array(z.string().transform(sanitizeHashtag))
+    .transform((arr) => Array.from(new Set(arr.filter(Boolean))).slice(0, SOCIAL_POST_LIMITS.instagramHashtagsMax)),
+  fullCaption: z.string().transform(sanitizeSocialText).optional(),
+  isEdited: z.boolean().default(false),
+});
+
+export type InstagramPostOption = z.output<typeof instagramPostOptionSchema>;
+
+/**
+ * Combines Facebook option fields into a ready-to-copy full post string.
+ */
+export function formatFacebookFullPost(option: {
+  hook: string;
+  body: string;
+  cta: string;
+  hashtags: readonly string[];
+  fullPost?: string | null;
+}): string {
+  if (typeof option.fullPost === "string" && option.fullPost.trim().length > 0) {
+    return option.fullPost.trim();
+  }
+  const parts = [option.hook.trim(), option.body.trim(), option.cta.trim()].filter(Boolean);
+  const hashLine = option.hashtags
+    .map((h) => sanitizeHashtag(h))
+    .filter(Boolean)
+    .join(" ");
+  if (hashLine) {
+    parts.push(hashLine);
+  }
+  return parts.join("\n\n");
+}
+
+export const facebookPostOptionSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  style: z.enum(FACEBOOK_OPTION_STYLES),
+  styleLabel: z.string().trim().min(1).max(80),
+  hook: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "Facebook hook cannot be empty.")
+    .refine((v) => v.length <= 500, "Facebook hook is too long."),
+  body: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "Facebook post body cannot be empty.")
+    .refine((v) => v.length <= 3000, "Facebook post body is too long."),
+  cta: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "Facebook call to action cannot be empty.")
+    .refine((v) => v.length <= 500, "Facebook CTA is too long."),
+  hashtags: z
+    .array(z.string().transform(sanitizeHashtag))
+    .transform((arr) => Array.from(new Set(arr.filter(Boolean))).slice(0, 10)),
+  fullPost: z.string().transform(sanitizeSocialText).optional(),
+  isEdited: z.boolean().default(false),
+});
+
+export type FacebookPostOption = z.output<typeof facebookPostOptionSchema>;
+
+export const youtubePostOptionSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  style: z.enum(YOUTUBE_OPTION_STYLES),
+  styleLabel: z.string().trim().min(1).max(80),
+  title: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "YouTube title cannot be empty.")
+    .refine((v) => v.length <= SOCIAL_POST_LIMITS.youtubeTitleMax, `YouTube title must be ${SOCIAL_POST_LIMITS.youtubeTitleMax} characters or fewer.`),
+  description: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "YouTube description cannot be empty.")
+    .refine((v) => v.length <= SOCIAL_POST_LIMITS.youtubeDescriptionMax, `YouTube description must be ${SOCIAL_POST_LIMITS.youtubeDescriptionMax} characters or fewer.`),
+  tags: z
+    .array(
+      z
+        .string()
+        .transform((s) => sanitizeSocialText(s).replace(/^#+/, ""))
+        .refine((v) => v.length <= 60, "YouTube tag is too long."),
+    )
+    .transform((arr) => Array.from(new Set(arr.filter(Boolean))).slice(0, SOCIAL_POST_LIMITS.youtubeTagsMax)),
+  isEdited: z.boolean().default(false),
+});
+
+export type YouTubePostOption = z.output<typeof youtubePostOptionSchema>;
+
+export const xPostOptionSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  style: z.enum(X_OPTION_STYLES),
+  styleLabel: z.string().trim().min(1).max(80),
+  post: z
+    .string()
+    .transform(sanitizeSocialText)
+    .refine((v) => v.length > 0, "X post cannot be empty.")
+    .refine(
+      (v) => countXPostCharacters(v) <= SOCIAL_POST_LIMITS.xPostMax,
+      `X post must stay within ${SOCIAL_POST_LIMITS.xPostMax} characters.`,
+    ),
+  isEdited: z.boolean().default(false),
+});
+
+export type XPostOption = z.output<typeof xPostOptionSchema>;
+
+export const socialPostsSelectedFinalSchema = z.object({
+  instagram: z.string().trim().min(1).nullable().default(null),
+  facebook: z.string().trim().min(1).nullable().default(null),
+  youtube: z.string().trim().min(1).nullable().default(null),
+  x: z.string().trim().min(1).nullable().default(null),
+});
+
+export type SocialPostsSelectedFinal = z.output<typeof socialPostsSelectedFinalSchema>;
+
+export const socialPostsSnapshotSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  generatedAt: z.string().trim().min(1),
+  language: z.string().trim().min(1).max(60),
+  variantIndex: z.number().int().min(0).default(0),
+  sourceScriptHash: z.string().trim().min(1).max(128),
+  extractedTopic: z.string().transform(sanitizeSocialText).default(""),
+  extractedKeywords: z.array(z.string().transform(sanitizeSocialText)).default([]),
+  instagram: z.array(instagramPostOptionSchema).length(3, "Instagram must contain exactly 3 options."),
+  facebook: z.array(facebookPostOptionSchema).default([]),
+  youtube: z.array(youtubePostOptionSchema).length(3, "YouTube must contain exactly 3 options."),
+  x: z.array(xPostOptionSchema).length(3, "X must contain exactly 3 options."),
+  selectedFinal: socialPostsSelectedFinalSchema.default({
+    instagram: null,
+    facebook: null,
+    youtube: null,
+    x: null,
+  }),
+});
+
+export type SocialPostsSnapshot = z.output<typeof socialPostsSnapshotSchema>;
+
+export const socialPostsStateSchema = z.object({
+  current: socialPostsSnapshotSchema,
+  previousVersions: z
+    .array(socialPostsSnapshotSchema)
+    .max(SOCIAL_POST_LIMITS.maxPreviousVersions)
+    .default([]),
+  updatedAt: z.string().trim().min(1),
+});
+
+export type SocialPostsState = z.output<typeof socialPostsStateSchema>;
+
+export const generateSocialPostsInputSchema = z.object({
+  projectId: z.string().trim().min(1, "Project ID is required."),
+  language: z.string().trim().min(1).max(60).optional(),
+  websiteUrl: z
+    .string()
+    .trim()
+    .max(300)
+    .optional()
+    .refine(
+      (val) => !val || /^https?:\/\/[a-zA-Z0-9.-]+/i.test(val),
+      "Website URL must start with http:// or https://.",
+    ),
+  regenerate: z.boolean().optional().default(false),
+  confirmOverwrite: z.boolean().optional().default(false),
+});
+
+export type GenerateSocialPostsInput = z.input<typeof generateSocialPostsInputSchema>;
+
+export const saveSocialPostsInputSchema = z.object({
+  projectId: z.string().trim().min(1, "Project ID is required."),
+  current: socialPostsSnapshotSchema,
+});
+
+export type SaveSocialPostsInput = z.input<typeof saveSocialPostsInputSchema>;
+
+export const restoreSocialPostsVersionInputSchema = z.object({
+  projectId: z.string().trim().min(1, "Project ID is required."),
+  versionId: z.string().trim().min(1, "Version ID is required."),
+});
+
+export type RestoreSocialPostsVersionInput = z.input<typeof restoreSocialPostsVersionInputSchema>;
+
+/**
+ * Checks whether a SocialPostsSnapshot contains administrator edits or final selections
+ * that should be protected from accidental silent overwrite on regeneration.
+ */
+export function hasProtectedSocialPostsChanges(state: SocialPostsState | null | undefined): boolean {
+  if (!state?.current) return false;
+  const cur = state.current;
+  if (
+    cur.selectedFinal.instagram ||
+    cur.selectedFinal.facebook ||
+    cur.selectedFinal.youtube ||
+    cur.selectedFinal.x
+  ) {
+    return true;
+  }
+  return (
+    cur.instagram.some((o) => o.isEdited) ||
+    (cur.facebook?.some((o) => o.isEdited) ?? false) ||
+    cur.youtube.some((o) => o.isEdited) ||
+    cur.x.some((o) => o.isEdited)
+  );
+}
+
+/**
+ * Safely extracts persisted template-based SocialPostsState from VideoProject.metadata.
+ */
+export function extractSocialPosts(metadata: unknown): SocialPostsState | null {
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) {
+    return null;
+  }
+  const raw = (metadata as { socialPosts?: unknown }).socialPosts;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const parsed = socialPostsStateSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Merges updated SocialPostsState into VideoProject.metadata while preserving
+ * all other metadata keys (sceneAudio, cameraMotion, watermark, customThumbnail, etc.).
+ */
+export function mergeSocialPosts(
+  existingMetadata: unknown,
+  socialPosts: SocialPostsState | null,
+): Record<string, unknown> {
+  const base =
+    existingMetadata && typeof existingMetadata === "object" && !Array.isArray(existingMetadata)
+      ? { ...(existingMetadata as Record<string, unknown>) }
+      : {};
+  if (socialPosts) {
+    base.socialPosts = socialPosts;
+  } else {
+    delete base.socialPosts;
+  }
+  return base;
+}
+
+

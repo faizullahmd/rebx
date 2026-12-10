@@ -31,7 +31,7 @@ import {
 } from "@/lib/actions/video-studio";
 import { countWords, estimateDurationSec, extractAndParseJson, newTempId, totalDuration } from "@/lib/video-studio/script-utils";
 
-const card = "rounded-xl border border-neutral-200 bg-white p-5 shadow-xs";
+const card = "rounded-xl border border-neutral-200 bg-white p-4 shadow-xs";
 const labelStyle = "mb-1.5 block text-xs font-medium uppercase tracking-wider text-neutral-500";
 const inputStyle =
   "w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none transition";
@@ -88,7 +88,6 @@ export default function NewProjectForm() {
 
   // Gemini Server Status
   const [geminiStatus, setGeminiStatus] = useState<{ configured: boolean; model: string } | null>(null);
-  const [loadingStatus, setLoadingStatus] = useState(true);
 
   // Script Creation Method
   const [method, setMethod] = useState<ScriptMethod>("gemini");
@@ -181,7 +180,6 @@ export default function NewProjectForm() {
     checkGeminiStatusAction()
       .then((res) => {
         if (!active) return;
-        setLoadingStatus(false);
         if (res.ok) {
           setGeminiStatus(res.data);
           // If Gemini not configured, default to JSON or manual mode gracefully
@@ -192,7 +190,6 @@ export default function NewProjectForm() {
       })
       .catch(() => {
         if (!active) return;
-        setLoadingStatus(false);
         setGeminiStatus({ configured: false, model: "gemini-2.5-flash" });
       });
 
@@ -533,23 +530,6 @@ export default function NewProjectForm() {
               Generate scenes with Google Gemini, import ready script JSON, or compose manually.
             </p>
           </div>
-          {/* Gemini Status Chip */}
-          {!loadingStatus && (
-            <div className="flex items-center gap-2">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
-                  geminiStatus?.configured
-                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                    : "bg-amber-50 text-amber-700 border border-amber-200"
-                }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${geminiStatus?.configured ? "bg-emerald-500" : "bg-amber-500"}`}
-                />
-                {geminiStatus?.configured ? `Gemini Ready (${geminiStatus.model})` : "Gemini Not Configured (Optional)"}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 
@@ -574,25 +554,25 @@ export default function NewProjectForm() {
       )}
 
       {/* Main Grid: Left (Creation Methods & Scene Editor) + Right (Settings & Aspect Ratio) */}
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+      <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
         {/* Left Column */}
-        <div className="space-y-6">
+        <div className="space-y-4">
           {/* SCRIPT CREATION METHODS CARD */}
           <section className={card}>
-            <div className="border-b border-neutral-200 pb-3">
+            <div className="border-b border-neutral-200 pb-2">
               <div className="flex items-center justify-between">
                 <div>
                   <span className={labelStyle}>Script Creation Method</span>
-                  <p className="text-xs text-neutral-500">Choose how you want to build the scene script</p>
+                  <p className="text-[11px] text-neutral-500">Choose how you want to build the scene script</p>
                 </div>
               </div>
 
               {/* Segmented Method Tabs */}
-              <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setMethod("gemini")}
-                  className={`flex flex-col items-start p-3 rounded-lg border text-left transition ${
+                  className={`flex flex-col items-start px-3 py-2 rounded-lg border text-left transition cursor-pointer ${
                     method === "gemini"
                       ? "border-neutral-900 bg-neutral-900 text-white shadow-xs"
                       : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-300"
@@ -604,7 +584,7 @@ export default function NewProjectForm() {
                     </svg>
                     Option A: Gemini AI
                   </div>
-                  <span className={`mt-1 text-[11px] ${method === "gemini" ? "text-neutral-300" : "text-neutral-500"}`}>
+                  <span className={`mt-0.5 text-[10.5px] leading-tight ${method === "gemini" ? "text-neutral-300" : "text-neutral-500"}`}>
                     Generate full script & visual prompts automatically
                   </span>
                 </button>
@@ -612,7 +592,7 @@ export default function NewProjectForm() {
                 <button
                   type="button"
                   onClick={() => setMethod("json")}
-                  className={`flex flex-col items-start p-3 rounded-lg border text-left transition ${
+                  className={`flex flex-col items-start px-3 py-2 rounded-lg border text-left transition cursor-pointer ${
                     method === "json"
                       ? "border-neutral-900 bg-neutral-900 text-white shadow-xs"
                       : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-300"
@@ -624,7 +604,7 @@ export default function NewProjectForm() {
                     </svg>
                     Option B: Import JSON
                   </div>
-                  <span className={`mt-1 text-[11px] ${method === "json" ? "text-neutral-300" : "text-neutral-500"}`}>
+                  <span className={`mt-0.5 text-[10.5px] leading-tight ${method === "json" ? "text-neutral-300" : "text-neutral-500"}`}>
                     Paste JSON from ChatGPT, Antigravity, or docs
                   </span>
                 </button>
@@ -632,7 +612,7 @@ export default function NewProjectForm() {
                 <button
                   type="button"
                   onClick={() => setMethod("manual")}
-                  className={`flex flex-col items-start p-3 rounded-lg border text-left transition ${
+                  className={`flex flex-col items-start px-3 py-2 rounded-lg border text-left transition cursor-pointer ${
                     method === "manual"
                       ? "border-neutral-900 bg-neutral-900 text-white shadow-xs"
                       : "border-neutral-200 bg-white text-neutral-800 hover:border-neutral-300"
@@ -644,7 +624,7 @@ export default function NewProjectForm() {
                     </svg>
                     Manual Card Editor
                   </div>
-                  <span className={`mt-1 text-[11px] ${method === "manual" ? "text-neutral-300" : "text-neutral-500"}`}>
+                  <span className={`mt-0.5 text-[10.5px] leading-tight ${method === "manual" ? "text-neutral-300" : "text-neutral-500"}`}>
                     Compose scenes step-by-step from scratch
                   </span>
                 </button>
@@ -652,32 +632,32 @@ export default function NewProjectForm() {
             </div>
 
             {/* METHOD CONTENT AREA */}
-            <div className="mt-4">
+            <div className="mt-3">
               {/* OPTION A: GENERATE WITH GEMINI */}
               {method === "gemini" && (
-                <div className="space-y-4">
+                <div className="space-y-3">
                   {/* Status Banner when API key is missing */}
                   {geminiStatus && !geminiStatus.configured && (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-900">
+                    <div className="rounded-md border border-amber-200 bg-amber-50/80 p-2.5 text-xs text-amber-900">
                       <div className="font-semibold flex items-center gap-1.5">
                         <svg className="h-4 w-4 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
                         </svg>
                         Google Gemini API key is not configured on this server
                       </div>
-                      <p className="mt-1 text-amber-800">
+                      <p className="mt-1 text-[11px] text-amber-800">
                         To enable automated AI script generation, obtain a free API key from{" "}
                         <a
-                          href="https://aistudio.google.com/apikey"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="font-medium underline hover:text-amber-950"
+                           href="https://aistudio.google.com/apikey"
+                           target="_blank"
+                           rel="noreferrer"
+                           className="font-medium underline hover:text-amber-950"
                         >
                           Google AI Studio
                         </a>{" "}
                         and add <code>GEMINI_API_KEY=&quot;your_key&quot;</code> to your server environment (.env).
                       </p>
-                      <p className="mt-1 text-neutral-600">
+                      <p className="mt-0.5 text-[11px] text-neutral-600">
                         In the meantime, you can use <strong>Option B: Import JSON</strong> or the <strong>Manual Card Editor</strong> without any API key.
                       </p>
                     </div>
@@ -692,20 +672,20 @@ export default function NewProjectForm() {
                       value={topic}
                       onChange={(e) => setTopic(e.target.value)}
                       placeholder="e.g. Why Tellapur is Hyderabad's fastest-growing luxury corridor; 3 things buyers must check on RERA portal before paying token money; or 2,800 sq ft 3BHK tour..."
-                      className={`${inputStyle} h-24`}
+                      className={`${inputStyle} h-20 text-xs`}
                     />
                   </div>
 
                   {/* Target Audience Quick Selector */}
                   <div>
                     <label className={labelStyle}>Target Audience</label>
-                    <div className="flex flex-wrap gap-1.5 mb-2">
+                    <div className="flex flex-wrap gap-1 mb-1.5">
                       {AUDIENCE_OPTIONS.map((aud) => (
                         <button
                           key={aud}
                           type="button"
                           onClick={() => setTargetAudience(aud)}
-                          className={`rounded-md px-2.5 py-1 text-xs transition ${
+                          className={`rounded-md px-2 py-0.5 text-xs transition cursor-pointer ${
                             targetAudience === aud
                               ? "bg-neutral-900 text-white font-medium"
                               : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
@@ -720,21 +700,21 @@ export default function NewProjectForm() {
                       value={targetAudience}
                       onChange={(e) => setTargetAudience(e.target.value)}
                       placeholder="Or enter custom target audience..."
-                      className={inputStyle}
+                      className={`${inputStyle} text-xs py-1.5`}
                     />
                   </div>
 
                   {/* Action Button */}
-                  <div className="flex items-center gap-3 pt-2">
+                  <div className="flex items-center gap-2.5 pt-1">
                     <button
                       type="button"
                       onClick={handleGenerateWithGemini}
                       disabled={!!busy}
-                      className="inline-flex items-center gap-2 rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-neutral-800 disabled:opacity-50 transition"
+                      className="inline-flex items-center gap-1.5 rounded-md bg-neutral-900 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-neutral-800 disabled:opacity-50 transition cursor-pointer"
                     >
                       {busy === "Generating script with Gemini..." ? (
                         <>
-                          <svg className="animate-spin h-4 w-4 text-white" fill="none" viewBox="0 0 24 24">
+                          <svg className="animate-spin h-3.5 w-3.5 text-white" fill="none" viewBox="0 0 24 24">
                             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
                           </svg>
@@ -742,14 +722,14 @@ export default function NewProjectForm() {
                         </>
                       ) : (
                         <>
-                          <svg className="h-4 w-4 text-blue-400" fill="currentColor" viewBox="0 0 24 24">
+                          <svg className="h-3.5 w-3.5 text-blue-400" fill="currentColor" viewBox="0 0 24 24">
                             <path d="M12 2L15.09 8.26L22 9.27L17 14.14L18.18 21.02L12 17.77L5.82 21.02L7 14.14L2 9.27L8.91 8.26L12 2Z" />
                           </svg>
                           Generate Script with Gemini
                         </>
                       )}
                     </button>
-                    <span className="text-xs text-neutral-500">
+                    <span className="text-[11px] text-neutral-500">
                       Generates scene titles, voiceover narration, and 4K photorealistic image prompts.
                     </span>
                   </div>
@@ -758,18 +738,18 @@ export default function NewProjectForm() {
 
               {/* OPTION B: IMPORT JSON */}
               {method === "json" && (
-                <div className="space-y-4">
-                  <div className="rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-xs text-neutral-600">
+                <div className="space-y-2.5">
+                  <div className="rounded-md bg-neutral-50/80 border border-neutral-200 px-3 py-1.5 text-[11px] text-neutral-600 leading-snug">
                     Paste script JSON generated in ChatGPT, Claude, Antigravity, or exported from REBX. Valid JSON will be parsed and loaded directly into the editable scene preview below.
                   </div>
 
                   <div>
-                    <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex items-center justify-between mb-1">
                       <label className={labelStyle}>Script JSON Payload</label>
                       <button
                         type="button"
                         onClick={() => setPastedJson(EXAMPLE_JSON_PAYLOAD)}
-                        className="text-xs text-neutral-600 hover:text-neutral-900 underline font-medium"
+                        className="text-xs text-neutral-600 hover:text-neutral-900 underline font-medium cursor-pointer"
                       >
                         Load REBX Example JSON
                       </button>
@@ -781,20 +761,20 @@ export default function NewProjectForm() {
                         setJsonError(null);
                       }}
                       placeholder='{"title": "My Video", "scenes": [{"title": "Hook", "narration": "...", "imagePrompt": "...", "duration": 5}]}'
-                      className={`${inputStyle} h-48 font-mono text-xs`}
+                      className={`${inputStyle} h-28 font-mono text-xs leading-relaxed`}
                     />
-                    {jsonError && <p className="mt-1.5 text-xs text-red-600 font-medium">{jsonError}</p>}
+                    {jsonError && <p className="mt-1 text-xs text-red-600 font-medium">{jsonError}</p>}
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5 pt-0.5">
                     <button
                       type="button"
                       onClick={handleImportJson}
-                      className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-semibold text-white hover:bg-neutral-800 transition"
+                      className="rounded-md bg-neutral-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-neutral-800 transition cursor-pointer"
                     >
                       Validate & Load into Preview
                     </button>
-                    <span className="text-xs text-neutral-500">
+                    <span className="text-[11px] text-neutral-500">
                       Does not require any Gemini API key.
                     </span>
                   </div>
