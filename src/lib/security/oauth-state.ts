@@ -94,15 +94,19 @@ export async function validateAndConsumeOAuthState({
     throw new Error(`OAuth state platform mismatch: expected ${platform}, got ${record.platform}.`);
   }
 
-  // Atomically mark state as consumed
-  const updated = await prisma.oAuthState.update({
-    where: { id: record.id },
-    data: {
-      consumedAt: new Date(),
-    },
+  // Atomically claim the state: the conditional update only succeeds for the first caller,
+  // so two concurrent callbacks with the same state cannot both pass validation.
+  const consumedAt = new Date();
+  const claimed = await prisma.oAuthState.updateMany({
+    where: { id: record.id, consumedAt: null },
+    data: { consumedAt },
   });
 
-  return updated;
+  if (claimed.count !== 1) {
+    throw new Error("OAuth state has already been consumed. Replay attempt detected.");
+  }
+
+  return { ...record, consumedAt };
 }
 
 /**
