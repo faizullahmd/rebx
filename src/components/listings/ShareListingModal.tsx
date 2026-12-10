@@ -4,7 +4,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import {
   buildWhatsAppPitch,
-  buildListingShareUrl,
+  buildShortListingUrl,
   type PitchListingData,
   type PitchToggles,
 } from "@/lib/pitch";
@@ -99,7 +99,7 @@ export function ShareListingModal({
   }, [siteBaseUrl]);
 
   const shareUrl = useMemo(
-    () => buildListingShareUrl(baseUrl, listing.slug),
+    () => buildShortListingUrl(baseUrl, listing.slug),
     [baseUrl, listing.slug]
   );
 

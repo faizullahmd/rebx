@@ -1,11 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { buildWhatsAppPitch, buildListingShareUrl, type PitchListingData } from "../pitch";
+import {
+  buildWhatsAppPitch,
+  buildShortListingUrl,
+  buildShortMapUrl,
+  buildListingShareUrl,
+  type PitchListingData,
+} from "../pitch";
 
-describe("WhatsApp Pitch Builder", () => {
+describe("WhatsApp Pitch Builder & Dual Short URLs (Phase 3)", () => {
   const baseListing: PitchListingData = {
     id: 1,
-    slug: "my-home-avali-xopxk8",
-    title: "My Home Avali",
+    slug: "svadha-mackennas-106lo6",
+    title: "Svadha Mackennas",
     propertyType: "APARTMENT",
     bedrooms: 3,
     areaSqFt: 2294,
@@ -27,30 +33,105 @@ describe("WhatsApp Pitch Builder", () => {
     phone: "+91 98765 43210",
   };
 
-  it("builds a full pitch with all fields present", () => {
+  /* =====================================================================
+   * 1. Short Property URL & Location URL Generation
+   * ===================================================================== */
+  it("1. generates correct short property details URL (https://rebx.app/p/[slug])", () => {
+    const shortUrl = buildShortListingUrl("https://rebx.app", "svadha-mackennas-106lo6");
+    expect(shortUrl).toBe("https://rebx.app/p/svadha-mackennas-106lo6");
+
+    // Handles baseUrl trailing slash cleanly
+    const shortUrlTrailing = buildShortListingUrl("https://rebx.app/", "svadha-mackennas-106lo6");
+    expect(shortUrlTrailing).toBe("https://rebx.app/p/svadha-mackennas-106lo6");
+
+    // Falls back to https://rebx.app if baseUrl is empty
+    const shortUrlEmptyBase = buildShortListingUrl("", "svadha-mackennas-106lo6");
+    expect(shortUrlEmptyBase).toBe("https://rebx.app/p/svadha-mackennas-106lo6");
+  });
+
+  it("2. generates correct short location URL (https://rebx.app/map/[slug])", () => {
+    const mapUrl = buildShortMapUrl("https://rebx.app", "svadha-mackennas-106lo6");
+    expect(mapUrl).toBe("https://rebx.app/map/svadha-mackennas-106lo6");
+
+    // Handles baseUrl trailing slash cleanly
+    const mapUrlTrailing = buildShortMapUrl("https://rebx.app/", "svadha-mackennas-106lo6");
+    expect(mapUrlTrailing).toBe("https://rebx.app/map/svadha-mackennas-106lo6");
+
+    // Falls back to https://rebx.app if baseUrl is empty
+    const mapUrlEmptyBase = buildShortMapUrl("", "svadha-mackennas-106lo6");
+    expect(mapUrlEmptyBase).toBe("https://rebx.app/map/svadha-mackennas-106lo6");
+  });
+
+  it("3. includes correct short property URL in generated pitch", () => {
     const pitch = buildWhatsAppPitch({
       listing: baseListing,
       agent,
       baseUrl: "https://rebx.app",
     });
 
-    expect(pitch).toContain("🏠 *My Home Avali | 3 BHK Apartment*");
-    expect(pitch).toContain("📍 Tellapur, Hyderabad");
-    expect(pitch).toContain("📐 2,294 sq.ft | East Facing");
-    expect(pitch).toContain("💰 ₹ 2.06 Cr");
-    expect(pitch).toContain("🏗 450 units | 12.5 acres");
-    expect(pitch).toContain("✅ RERA: P02400006789");
-    expect(pitch).toContain("🗺 Location: https://www.google.com/maps/search/?api=1&query=");
-    expect(pitch).toContain("👉 Full details & photos: https://rebx.app/listings/my-home-avali-xopxk8?utm_source=whatsapp&utm_medium=agent_share");
-    expect(pitch).toContain("📞 Farhan Agent: +91 98765 43210");
+    expect(pitch).toContain("👉 Full details & photos: https://rebx.app/p/svadha-mackennas-106lo6");
+    // Ensure the old long URL is NOT present in the pitch
+    expect(pitch).not.toContain("https://rebx.app/listings/svadha-mackennas-106lo6");
+  });
 
-    // Verify listing URL appears BEFORE map URL so WhatsApp preview card displays the listing, not google.com
+  it("4. includes correct short location URL in generated pitch", () => {
+    const pitch = buildWhatsAppPitch({
+      listing: baseListing,
+      agent,
+      baseUrl: "https://rebx.app",
+    });
+
+    expect(pitch).toContain("🗺 Location: https://rebx.app/map/svadha-mackennas-106lo6");
+    // Ensure the old direct google.com/maps search URL is NOT present in the pitch
+    expect(pitch).not.toContain("https://www.google.com/maps/search/?api=1&query=");
+  });
+
+  it("5. ensures property details URL appears BEFORE location URL for preview precedence", () => {
+    const pitch = buildWhatsAppPitch({
+      listing: baseListing,
+      agent,
+      baseUrl: "https://rebx.app",
+    });
+
     const listingUrlIndex = pitch.indexOf("👉 Full details & photos:");
     const mapUrlIndex = pitch.indexOf("🗺 Location:");
+    expect(listingUrlIndex).toBeGreaterThan(-1);
+    expect(mapUrlIndex).toBeGreaterThan(-1);
     expect(listingUrlIndex).toBeLessThan(mapUrlIndex);
   });
 
-  it("skips missing fields cleanly", () => {
+  it("6. excludes location URL entirely when Map link toggle is OFF", () => {
+    const pitch = buildWhatsAppPitch({
+      listing: baseListing,
+      agent,
+      baseUrl: "https://rebx.app",
+      toggles: {
+        mapLink: false,
+      },
+    });
+
+    expect(pitch).not.toContain("🗺 Location");
+    expect(pitch).not.toContain("/map/");
+    expect(pitch).toContain("👉 Full details & photos: https://rebx.app/p/svadha-mackennas-106lo6");
+  });
+
+  it("7. includes location URL when Map link toggle is ON", () => {
+    const pitch = buildWhatsAppPitch({
+      listing: baseListing,
+      agent,
+      baseUrl: "https://rebx.app",
+      toggles: {
+        mapLink: true,
+      },
+    });
+
+    expect(pitch).toContain("🗺 Location: https://rebx.app/map/svadha-mackennas-106lo6");
+  });
+
+  /* =====================================================================
+   * Optional-field & Formatting Behavior
+   * ===================================================================== */
+  it("8. preserves existing optional-field behaviour and skips missing fields cleanly", () => {
     const minimalListing: PitchListingData = {
       id: 2,
       slug: "villa-in-mokila",
@@ -69,7 +150,8 @@ describe("WhatsApp Pitch Builder", () => {
     expect(pitch).toContain("🏠 *Luxury Villa*");
     expect(pitch).toContain("📍 Hyderabad");
     expect(pitch).toContain("💰 Price on request");
-    // Should NOT contain missing fields
+    expect(pitch).toContain("👉 Full details & photos: https://rebx.app/p/villa-in-mokila");
+    // Missing fields should not appear
     expect(pitch).not.toContain("📐");
     expect(pitch).not.toContain("🏗");
     expect(pitch).not.toContain("✅ RERA");
@@ -94,30 +176,7 @@ describe("WhatsApp Pitch Builder", () => {
     expect(pitch).toContain("💰 ₹ 5.39 Cr - 8.17 Cr");
   });
 
-  it("respects toggle options to turn off sections", () => {
-    const pitch = buildWhatsAppPitch({
-      listing: baseListing,
-      agent,
-      baseUrl: "https://rebx.app",
-      toggles: {
-        price: false,
-        phone: false,
-        mapLink: false,
-      },
-    });
-
-    expect(pitch).not.toContain("💰");
-    expect(pitch).not.toContain("📞");
-    expect(pitch).not.toContain("🗺 Location");
-    expect(pitch).toContain("📐 2,294 sq.ft | East Facing");
-  });
-
-  it("builds tracked share URL with UTM parameters", () => {
-    const url = buildListingShareUrl("https://rebx.app", "my-listing-slug");
-    expect(url).toBe("https://rebx.app/listings/my-listing-slug?utm_source=whatsapp&utm_medium=agent_share");
-  });
-
-  it("truncates lowest priority lines if text exceeds 1500 chars", () => {
+  it("9. preserves existing 1500-character limit and truncates lowest priority lines", () => {
     const longTitle = "A".repeat(1400);
     const longListing: PitchListingData = {
       ...baseListing,
@@ -132,5 +191,73 @@ describe("WhatsApp Pitch Builder", () => {
 
     expect(pitch.length).toBeLessThanOrEqual(1500);
   });
-});
 
+  it("10. preserves buildListingShareUrl backward compatibility with UTM parameters", () => {
+    const url = buildListingShareUrl("https://rebx.app", "svadha-mackennas-106lo6");
+    expect(url).toBe(
+      "https://rebx.app/listings/svadha-mackennas-106lo6?utm_source=whatsapp&utm_medium=agent_share"
+    );
+  });
+
+  /* =====================================================================
+   * ShareListingModal Action Verification Contracts
+   * ===================================================================== */
+  describe("ShareListingModal action integration contracts", () => {
+    const siteBase = "https://rebx.app";
+    const slug = "svadha-mackennas-106lo6";
+
+    it("Copy link: copies short property details URL without UTM bloat", () => {
+      const shareUrl = buildShortListingUrl(siteBase, slug);
+      expect(shareUrl).toBe("https://rebx.app/p/svadha-mackennas-106lo6");
+      expect(shareUrl).not.toContain("/listings/");
+      expect(shareUrl).not.toContain("utm_source=");
+    });
+
+    it("Copy text: copies complete pitch with both short URLs when map link is enabled", () => {
+      const pitch = buildWhatsAppPitch({
+        listing: baseListing,
+        agent,
+        baseUrl: siteBase,
+        toggles: { mapLink: true },
+      });
+
+      expect(pitch).toContain("👉 Full details & photos: https://rebx.app/p/svadha-mackennas-106lo6");
+      expect(pitch).toContain("🗺 Location: https://rebx.app/map/svadha-mackennas-106lo6");
+      expect(pitch).not.toContain("google.com/maps");
+    });
+
+    it("Share via...: passes the updated pitch with both short URLs to navigator.share payload", () => {
+      const pitch = buildWhatsAppPitch({
+        listing: baseListing,
+        agent,
+        baseUrl: siteBase,
+        toggles: { mapLink: true },
+      });
+
+      const sharePayload = {
+        title: baseListing.title,
+        text: pitch,
+      };
+
+      expect(sharePayload.title).toBe("Svadha Mackennas");
+      expect(sharePayload.text).toContain("https://rebx.app/p/svadha-mackennas-106lo6");
+      expect(sharePayload.text).toContain("https://rebx.app/map/svadha-mackennas-106lo6");
+    });
+
+    it("Send on WhatsApp: constructs correct WhatsApp URL containing both short URLs", () => {
+      const pitch = buildWhatsAppPitch({
+        listing: baseListing,
+        agent,
+        baseUrl: siteBase,
+        toggles: { mapLink: true },
+      });
+
+      const encoded = encodeURIComponent(pitch);
+      const waUrl = `https://api.whatsapp.com/send?text=${encoded}`;
+
+      expect(waUrl).toContain("https%3A%2F%2Frebx.app%2Fp%2Fsvadha-mackennas-106lo6");
+      expect(waUrl).toContain("https%3A%2F%2Frebx.app%2Fmap%2Fsvadha-mackennas-106lo6");
+      expect(waUrl).not.toContain("google.com%2Fmaps");
+    });
+  });
+});

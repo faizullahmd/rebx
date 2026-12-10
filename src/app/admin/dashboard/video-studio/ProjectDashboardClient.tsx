@@ -15,7 +15,7 @@ import {
 } from "@/lib/video-studio/schemas";
 import { deleteProjectAction, duplicateProjectAction } from "@/lib/actions/video-studio";
 
-type ProjectRow = {
+export type ProjectRow = {
   id: string;
   schemaVersion: string;
   title: string;
@@ -53,6 +53,7 @@ type Props = {
   currentStatus: string;
   currentSort: "updated" | "created";
   searchQuery: string;
+  hideHeader?: boolean;
 };
 
 export default function ProjectDashboardClient({
@@ -61,6 +62,7 @@ export default function ProjectDashboardClient({
   currentStatus,
   currentSort,
   searchQuery,
+  hideHeader = false,
 }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -137,25 +139,27 @@ export default function ProjectDashboardClient({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5">
       {/* Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-neutral-900">AI Video Studio</h1>
-          <p className="mt-1 text-sm text-neutral-500">
-            Create, script, manage and edit short-form real estate video projects.
-          </p>
+      {!hideHeader && (
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-neutral-900">AI Video Studio</h1>
+            <p className="mt-1 text-sm text-neutral-500">
+              Create, script, manage and edit short-form real estate video projects.
+            </p>
+          </div>
+          <Link
+            href="/admin/dashboard/video-studio/new"
+            className="inline-flex items-center gap-2 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-neutral-800 transition"
+          >
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+            </svg>
+            Create New Project
+          </Link>
         </div>
-        <Link
-          href="/admin/dashboard/video-studio/new"
-          className="inline-flex items-center gap-2 rounded-lg bg-neutral-900 px-4 py-2.5 text-sm font-medium text-white shadow-sm hover:bg-neutral-800 transition"
-        >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
-          Create New Project
-        </Link>
-      </div>
+      )}
 
       {feedback && (
         <div
@@ -170,33 +174,67 @@ export default function ProjectDashboardClient({
         </div>
       )}
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs">
-          <span className="text-xs font-medium uppercase tracking-wider text-neutral-500">Total Videos</span>
-          <p className="mt-1.5 text-3xl font-bold text-neutral-900">{counts.total}</p>
-        </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs">
-          <span className="text-xs font-medium uppercase tracking-wider text-neutral-500">Drafts</span>
-          <p className="mt-1.5 text-3xl font-bold text-neutral-900">{counts.draft}</p>
-        </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs">
-          <span className="text-xs font-medium uppercase tracking-wider text-amber-600">Processing</span>
-          <p className="mt-1.5 text-3xl font-bold text-amber-700">{counts.processing}</p>
-        </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs">
-          <span className="text-xs font-medium uppercase tracking-wider text-emerald-600">Completed</span>
-          <p className="mt-1.5 text-3xl font-bold text-emerald-700">{counts.completed}</p>
-        </div>
-        <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-xs">
-          <span className="text-xs font-medium uppercase tracking-wider text-red-600">Failed</span>
-          <p className="mt-1.5 text-3xl font-bold text-red-700">{counts.failed}</p>
-        </div>
+      {/* Minimal Summary Stats Strip */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+        {statusTabs.map((tab) => {
+          const active = (currentStatus || "ALL") === tab.value;
+          const colorClass =
+            tab.value === "PROCESSING"
+              ? "text-amber-600"
+              : tab.value === "COMPLETED"
+              ? "text-emerald-600"
+              : tab.value === "FAILED"
+              ? "text-red-600"
+              : "text-neutral-500";
+
+          const activeBorderClass =
+            tab.value === "PROCESSING"
+              ? "border-amber-500 ring-1 ring-amber-500 bg-amber-50/60"
+              : tab.value === "COMPLETED"
+              ? "border-emerald-500 ring-1 ring-emerald-500 bg-emerald-50/60"
+              : tab.value === "FAILED"
+              ? "border-red-500 ring-1 ring-red-500 bg-red-50/60"
+              : "border-neutral-900 ring-1 ring-neutral-900 bg-neutral-50";
+
+          return (
+            <button
+              key={tab.value}
+              type="button"
+              onClick={() => handleFilter(tab.value)}
+              className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left transition shadow-2xs cursor-pointer ${
+                active
+                  ? activeBorderClass
+                  : "border-neutral-200 bg-white hover:border-neutral-300 hover:bg-neutral-50/80"
+              }`}
+            >
+              <span
+                className={`text-[11px] font-medium uppercase tracking-wider ${
+                  active ? "font-semibold" : ""
+                } ${colorClass}`}
+              >
+                {tab.value === "ALL" ? "Total Videos" : tab.label}
+              </span>
+              <span
+                className={`text-base font-bold ${
+                  tab.value === "PROCESSING"
+                    ? "text-amber-700"
+                    : tab.value === "COMPLETED"
+                    ? "text-emerald-700"
+                    : tab.value === "FAILED"
+                    ? "text-red-700"
+                    : "text-neutral-900"
+                }`}
+              >
+                {tab.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
       {/* Filter and Search Bar */}
       <div className="rounded-xl border border-neutral-200 bg-white shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3">
           {/* Status Tabs */}
           <nav className="flex flex-wrap gap-1">
             {statusTabs.map((t) => {
