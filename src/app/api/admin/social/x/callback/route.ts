@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import {
   validateAndConsumeOAuthState,
   createOAuthState,
+  getPublicAppOrigin,
 } from "@/lib/security/oauth-state";
 import {
   exchangeXCode,
@@ -15,7 +16,7 @@ import { encryptToken, decryptToken } from "@/lib/security/encryption";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const dashboardUrl = new URL("/admin/dashboard/video-studio", req.url);
+  const dashboardUrl = new URL("/admin/dashboard/video-studio", getPublicAppOrigin(req));
   dashboardUrl.searchParams.set("tab", "accounts");
 
   // 1. Verify authenticated administrator session
