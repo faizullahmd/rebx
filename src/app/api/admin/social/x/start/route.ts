@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
-import { createOAuthState } from "@/lib/security/oauth-state";
+import { createOAuthState, getPublicAppOrigin } from "@/lib/security/oauth-state";
 import {
   isXConfigured,
   getXConfig,
@@ -14,9 +14,10 @@ import { encryptToken } from "@/lib/security/encryption";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const origin = getPublicAppOrigin(req);
   const session = await auth();
   if (!session?.user) {
-    return NextResponse.redirect(new URL("/login", req.url));
+    return NextResponse.redirect(new URL("/login", origin));
   }
 
   const numericId = Number(session.user.id);
@@ -28,7 +29,7 @@ export async function GET(req: NextRequest) {
       });
 
   if (!admin || admin.role !== "ADMIN") {
-    return NextResponse.redirect(new URL("/unauthorized", req.url));
+    return NextResponse.redirect(new URL("/unauthorized", origin));
   }
 
   if (!isXConfigured()) {
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
           encodeURIComponent(
             "X (Twitter) OAuth developer credentials (X_CLIENT_ID) are not configured."
           ),
-        req.url
+        origin
       )
     );
   }

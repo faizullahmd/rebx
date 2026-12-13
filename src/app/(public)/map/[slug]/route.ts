@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getPublicAppOrigin } from "@/lib/security/oauth-state";
 import { hasValidCoordinates, formatDisplayAddress, formatSearchQuery } from "@/lib/maps";
 
 export async function GET(
@@ -49,7 +50,7 @@ export async function GET(
     }
 
     // 3. If no valid location information exists, redirect safely to canonical property details page
-    const fallbackUrl = new URL(`/listings/${encodeURIComponent(listing.slug)}`, request.url);
+    const fallbackUrl = new URL(`/listings/${encodeURIComponent(listing.slug)}`, getPublicAppOrigin(request));
     return NextResponse.redirect(fallbackUrl, 307);
   } catch (error) {
     console.error("[Property Location Redirect Error]", error);

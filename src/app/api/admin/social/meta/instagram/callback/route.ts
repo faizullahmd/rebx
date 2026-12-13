@@ -1,7 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
-import { validateAndConsumeOAuthState } from "@/lib/security/oauth-state";
+import {
+  validateAndConsumeOAuthState,
+  getPublicAppOrigin,
+} from "@/lib/security/oauth-state";
 import {
   exchangeInstagramCode,
   exchangeInstagramLongLivedToken,
@@ -12,7 +15,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const dashboardUrl = new URL("/admin/dashboard/video-studio", req.url);
+  const dashboardUrl = new URL("/admin/dashboard/video-studio", getPublicAppOrigin(req));
   dashboardUrl.searchParams.set("tab", "accounts");
 
   // 1. Verify authenticated administrator session

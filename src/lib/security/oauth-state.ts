@@ -4,6 +4,32 @@ import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
 import type { SocialPlatform } from "@prisma/client";
 
+/**
+ * Resolves the public-facing application origin for OAuth redirects behind reverse proxies
+ * (e.g. DigitalOcean App Platform / Nginx where req.url may be http://localhost:8080).
+ */
+export function getPublicAppOrigin(req: Request): string {
+  const configured =
+    process.env.NEXTAUTH_URL?.trim() || process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+
+  const forwardedHost = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  if (forwardedHost) {
+    const forwardedProto =
+      req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+    return `${forwardedProto}://${forwardedHost}`;
+  }
+
+  const host = req.headers.get("host")?.trim();
+  if (host && !host.startsWith("localhost:") && !host.startsWith("127.0.0.1:")) {
+    return `https://${host}`;
+  }
+
+  return new URL(req.url).origin;
+}
+
 export interface CreateOAuthStateParams {
   adminId: number;
   platform: SocialPlatform;
