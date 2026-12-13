@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { getPublicAppOrigin } from "@/lib/security/oauth-state";
 
 const ALLOWLISTED_UTM_PARAMS = [
   "utm_source",
@@ -35,7 +36,7 @@ export async function GET(
     }
 
     // Canonical destination URL: /listings/[slug]
-    const destinationUrl = new URL(`/listings/${encodeURIComponent(listing.slug)}`, request.url);
+    const destinationUrl = new URL(`/listings/${encodeURIComponent(listing.slug)}`, getPublicAppOrigin(request));
 
     // Apply default attribution, allowing incoming allowlisted UTM overrides
     const incomingParams = request.nextUrl.searchParams;
