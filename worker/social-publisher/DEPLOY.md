@@ -29,6 +29,9 @@ The worker requires the following environment variables:
 | `SPACES_SECRET` | **Yes** in prod | — | DigitalOcean Spaces secret access key. |
 | `SPACES_BUCKET` | **Yes** in prod | — | Bucket name storing completed render MP4s. |
 | `SPACES_REGION` | **Yes** in prod | `nyc3` | Spaces region. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | **Yes** for YouTube | — | Same Google OAuth app as the web app. YouTube access tokens expire hourly; the worker refreshes them before each upload. |
+| `META_APP_ID` / `META_APP_SECRET` | **Yes** for Facebook/Instagram | — | Same Meta app as the web app. Used for Graph API version config and Instagram token refresh. `META_INSTAGRAM_APP_ID`, `META_INSTAGRAM_APP_SECRET` and `META_GRAPH_API_VERSION` are optional overrides. |
+| `NEXTAUTH_URL` | Recommended | `http://localhost:3000` | Public site URL (`https://rebx.app`); used to derive OAuth redirect URIs. |
 | `PUBLISH_WORKER_ID` | Optional | generated | Unique worker hostname/instance ID (e.g. `rebx-pub-1`). |
 | `PUBLISH_POLL_INTERVAL_MS` | Optional | `5000` | Polling frequency when queue has active items. |
 | `PUBLISH_BACKOFF_MS` | Optional | `5000` | Delay between poll cycles when queue is empty. |
@@ -43,7 +46,54 @@ The worker requires the following environment variables:
 
 ---
 
-## 3. Running on a DigitalOcean Droplet with Systemd
+## 3. Recommended: run with Docker (Droplet)
+
+The [Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) in this directory run the
+worker in a container. The build context is the **repo root** because the worker shares code with the
+web app (Prisma client, token encryption, OAuth refresh helpers). The image is built so that a build
+fails if the worker's modules cannot load.
+
+```bash
+# On the Droplet (Docker + Docker Compose installed, repo cloned):
+cd ~/rebx && git pull
+cd worker/social-publisher
+cp .env.example .env.worker      # then fill in every value; this file is git-ignored
+nano .env.worker
+docker compose up -d --build
+docker compose logs -f
+```
+
+A healthy start logs `Initializing REBX Social Publishing Worker`, `Starting SocialPublishingWorker`
+and `Publishing stale-worker recovery runner started`, and then **stays running**. Check with
+`docker ps` (status `Up`).
+
+**Before you start it, read this:** any jobs already `PENDING` in Publishing History will be claimed and
+published to the connected accounts immediately. Cancel any you do not want posted first.
+
+**Database access:** add this Droplet's public IP to the database's *Trusted Sources* in DigitalOcean
+(Databases → your cluster → Settings). Without it the worker cannot connect. Do this in the DigitalOcean
+console; it is not something the worker changes.
+
+**The encryption key must match the web app.** If `SOCIAL_TOKEN_ENCRYPTION_KEY` differs, every job fails
+with a decryption error. Never change it after accounts are connected.
+
+Update after a code change: `git pull && docker compose up -d --build`.
+Stop: `docker compose down` (in-flight uploads get up to 30 s to finish).
+
+### Troubleshooting
+
+| Symptom | Likely cause |
+| --- | --- |
+| Container exits immediately | Missing/invalid `.env.worker` (`docker compose logs`). |
+| `Can't reach database server` | Droplet IP not in the database Trusted Sources, or wrong `DATABASE_URL`. |
+| Jobs fail with a decryption error | `SOCIAL_TOKEN_ENCRYPTION_KEY` differs from the web app's. |
+| YouTube jobs fail on token refresh | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` missing or not the web app's. |
+| Instagram/YouTube jobs fail with a permission error | The Meta/Google app has not passed platform review for posting to real accounts. |
+| Jobs stay `PENDING` | Worker not running, or it cannot reach the database (check `docker compose logs`). |
+
+---
+
+## 4. Alternative: Systemd on a Droplet (no Docker)
 
 For reliable background processing, run the worker as a systemd service on an Ubuntu Droplet.
 
@@ -95,7 +145,7 @@ Type=simple
 User=rebx
 WorkingDirectory=/opt/rebx
 EnvironmentFile=/etc/rebx-social-publisher.env
-ExecStart=/usr/bin/npx tsx worker/social-publisher/src/index.ts
+ExecStart=/usr/bin/node --conditions=react-server --import tsx worker/social-publisher/src/index.ts
 Restart=always
 RestartSec=5
 TimeoutStopSec=25
@@ -116,7 +166,7 @@ sudo journalctl -u rebx-social-publisher -f
 
 ---
 
-## 4. Alternative: DigitalOcean App Platform Worker Component
+## 5. Alternative: DigitalOcean App Platform Worker Component
 
 You can deploy the publisher as a **Worker Component** (which has no public HTTP port) inside your existing DigitalOcean App Spec:
 
@@ -128,7 +178,7 @@ workers:
       branch: main
       deploy_on_push: true
     source_dir: /
-    run_command: npx tsx worker/social-publisher/src/index.ts
+    run_command: node --conditions=react-server --import tsx worker/social-publisher/src/index.ts
     instance_size_slug: apps-s-1vcpu-1gb
     instance_count: 1
     envs:
@@ -153,6 +203,23 @@ workers:
       - key: SPACES_REGION
         scope: RUN_TIME
         value: nyc3
+      - key: GOOGLE_CLIENT_ID
+        scope: RUN_TIME
+        value: <google-client-id>
+      - key: GOOGLE_CLIENT_SECRET
+        scope: RUN_TIME
+        type: SECRET
+        value: <google-client-secret>
+      - key: META_APP_ID
+        scope: RUN_TIME
+        value: <meta-app-id>
+      - key: META_APP_SECRET
+        scope: RUN_TIME
+        type: SECRET
+        value: <meta-app-secret>
+      - key: NEXTAUTH_URL
+        scope: RUN_TIME
+        value: https://rebx.app
       - key: PUBLISH_WORKER_ID
         scope: RUN_TIME
         value: rebx-app-publisher-1
@@ -160,7 +227,7 @@ workers:
 
 ---
 
-## 5. Scaling and Concurrency Safety
+## 6. Scaling and Concurrency Safety
 
 - **Horizontal Scaling**: You may run multiple worker instances across multiple nodes simultaneously.
   - The database transaction in `claimPendingPublishJob()` uses atomic optimistic version updates (`leaseVersion`). Concurrent workers competing for the same pending job will safely yield to one winner.

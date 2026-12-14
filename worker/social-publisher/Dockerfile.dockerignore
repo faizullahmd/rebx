@@ -1,0 +1,17 @@
+# Applied only to worker/social-publisher/Dockerfile (BuildKit reads
+# "<Dockerfile name>.dockerignore" before the context-root .dockerignore).
+# Keep secrets and build output out of the image.
+.git
+.github
+.next
+node_modules
+**/node_modules
+.env
+.env.*
+!.env.example
+*.log
+coverage
+scratch
+public
+docs
+worker/video-renderer
