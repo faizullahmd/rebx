@@ -1,0 +1,24 @@
+# Run the social publishing worker on a Droplet (or any Docker host):
+#   cd worker/social-publisher
+#   cp .env.example .env.worker   # then fill in the values
+#   docker compose up -d --build
+#   docker compose logs -f
+#
+# The build context is the repo root because the worker shares code with the web app.
+services:
+  social-publisher:
+    build:
+      context: ../..
+      dockerfile: worker/social-publisher/Dockerfile
+    image: rebx-social-publisher:latest
+    container_name: rebx-social-publisher
+    env_file: .env.worker
+    restart: unless-stopped
+    # Let in-flight uploads finish (PUBLISH_GRACE_PERIOD_MS is 15s by default).
+    stop_grace_period: 30s
+    mem_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"

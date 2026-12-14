@@ -127,7 +127,11 @@ async function main() {
 
   await worker.start();
 
-  // Keep daemon process alive indefinitely to continuously poll for new jobs until SIGINT/SIGTERM
+  // Keep daemon process alive indefinitely to continuously poll for new jobs until SIGINT/SIGTERM.
+  // A never-resolving promise does NOT hold the event loop open, and the worker's poll and
+  // recovery timers are unref()'d, so without a referenced handle the process exits right after
+  // startup (code 0). This timer is intentionally ref'd; shutdown ends the process via process.exit().
+  setInterval(() => {}, 60 * 60 * 1000);
   await new Promise<void>(() => {});
 }
 
