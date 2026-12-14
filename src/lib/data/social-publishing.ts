@@ -1420,8 +1420,11 @@ export async function cancelPublishJob(
       );
     }
 
-    return await tx.socialPublishJob.update({
-      where: { id: jobId },
+    // The status check above is a plain read, so a worker may claim the job before this
+    // write lands. Re-check PENDING in the write itself so a claimed job is never
+    // overwritten (which would leave a worker publishing a "cancelled" job).
+    const cancelled = await tx.socialPublishJob.updateMany({
+      where: { id: jobId, status: "PENDING" },
       data: {
         status: "CANCELLED",
         activeLockKey: null, // Released atomically
@@ -1431,6 +1434,17 @@ export async function cancelPublishJob(
         completedAt: new Date(),
       },
     });
+    if (cancelled.count !== 1) {
+      throw new JobValidationError(
+        "Cannot cancel publish job: it was claimed by a worker before the cancellation completed."
+      );
+    }
+
+    const updated = await tx.socialPublishJob.findUnique({ where: { id: jobId } });
+    if (!updated) {
+      throw new JobValidationError(`SocialPublishJob "${jobId}" not found.`);
+    }
+    return updated;
   });
 }
 
