@@ -1268,14 +1268,43 @@ export class YouTubePublishAdapter implements PublishPlatformAdapter {
 
     if (asset.assetUrl) {
       try {
-        const res = await this.fetchWithTimeout(asset.assetUrl, {
+        // S3/Spaces presigned GetObject URLs are signed for GET, not HEAD.
+        // Use a 1-byte GET Range request to read the exact total size from Content-Range.
+        const rangeRes = await this.fetchWithTimeout(asset.assetUrl, {
+          method: "GET",
+          headers: { Range: "bytes=0-0" },
+          signal,
+        });
+        if (rangeRes.status === 206) {
+          const contentRange =
+            rangeRes.headers.get("content-range") || rangeRes.headers.get("Content-Range");
+          const match = contentRange?.match(/\/(\d+)$/);
+          if (match) {
+            const totalSize = parseInt(match[1], 10);
+            if (totalSize > 0) return totalSize;
+          }
+        }
+        if (rangeRes.ok) {
+          const len =
+            rangeRes.headers.get("content-length") || rangeRes.headers.get("Content-Length");
+          if (len) {
+            const parsed = parseInt(len, 10);
+            if (parsed > 0) return parsed;
+          }
+        }
+
+        // Fallback to HEAD for non-presigned public URLs
+        const headRes = await this.fetchWithTimeout(asset.assetUrl, {
           method: "HEAD",
           signal,
         });
-        const len = res.headers.get("content-length") || res.headers.get("Content-Length");
-        if (len) {
-          const parsed = parseInt(len, 10);
-          if (parsed > 0) return parsed;
+        if (headRes.ok) {
+          const len =
+            headRes.headers.get("content-length") || headRes.headers.get("Content-Length");
+          if (len) {
+            const parsed = parseInt(len, 10);
+            if (parsed > 0) return parsed;
+          }
         }
       } catch {
         // Fall through to error

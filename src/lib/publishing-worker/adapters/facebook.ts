@@ -535,7 +535,7 @@ export class FacebookPublishAdapter implements PublishPlatformAdapter {
         endOffset > startOffset ? endOffset : startOffset + this.chunkSizeBytes
       );
 
-      const chunkBuffer = await this.readVideoChunk(asset, startOffset, chunkEnd);
+      const chunkBuffer = await this.readVideoChunk(asset, startOffset, chunkEnd, signal);
 
       const transferResult = await this.transferChunkWithRetry(
         pageId,
@@ -1016,9 +1016,33 @@ export class FacebookPublishAdapter implements PublishPlatformAdapter {
 
     if (asset.assetUrl) {
       try {
+        // S3/Spaces presigned GetObject URLs are signed for GET, not HEAD.
+        const rangeRes = await this.fetchFn(asset.assetUrl, {
+          method: "GET",
+          headers: { Range: "bytes=0-0" },
+          signal,
+        });
+        if (rangeRes.status === 206) {
+          const contentRange = rangeRes.headers.get("content-range");
+          const match = contentRange?.match(/\/(\d+)$/);
+          if (match) {
+            const totalSize = parseInt(match[1], 10);
+            if (totalSize > 0) return totalSize;
+          }
+        }
+        if (rangeRes.ok) {
+          const len = rangeRes.headers.get("content-length");
+          if (len) {
+            const parsed = parseInt(len, 10);
+            if (parsed > 0) return parsed;
+          }
+        }
+
         const headRes = await this.fetchFn(asset.assetUrl, { method: "HEAD", signal });
-        const len = headRes.headers.get("content-length");
-        if (len) return parseInt(len, 10);
+        if (headRes.ok) {
+          const len = headRes.headers.get("content-length");
+          if (len) return parseInt(len, 10);
+        }
       } catch {
         // ignore
       }
@@ -1033,31 +1057,52 @@ export class FacebookPublishAdapter implements PublishPlatformAdapter {
   private async readVideoChunk(
     asset: PreparedVideoAsset,
     start: number,
-    end: number
+    end: number,
+    signal?: AbortSignal
   ): Promise<Buffer | Uint8Array> {
     if (this.readFileChunkFn) {
       return await this.readFileChunkFn(asset.localFilePath || asset.assetUrl || "", start, end);
     }
 
-    if (!asset.localFilePath) {
-      throw new FacebookVideoValidationError(
-        "Local file path missing for video asset chunk reading."
-      );
+    if (asset.localFilePath) {
+      return await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        const stream = fs.createReadStream(asset.localFilePath!, {
+          start,
+          end: end - 1, // fs end is inclusive
+        });
+
+        stream.on("data", (chunk: string | Buffer) => {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        });
+        stream.on("end", () => resolve(Buffer.concat(chunks)));
+        stream.on("error", (err) => reject(err));
+      });
     }
 
-    return await new Promise<Buffer>((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      const stream = fs.createReadStream(asset.localFilePath!, {
-        start,
-        end: end - 1, // fs end is inclusive
+    if (asset.assetUrl) {
+      const res = await this.fetchFn(asset.assetUrl, {
+        method: "GET",
+        headers: {
+          Range: `bytes=${start}-${end - 1}`,
+        },
+        signal,
       });
 
-      stream.on("data", (chunk: string | Buffer) => {
-        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-      });
-      stream.on("end", () => resolve(Buffer.concat(chunks)));
-      stream.on("error", (err) => reject(err));
-    });
+      if (!res.ok && res.status !== 206) {
+        throw new FacebookPublishError(
+          `Failed to fetch video chunk from remote storage: HTTP ${res.status}`,
+          res.status >= 500 || res.status === 429
+        );
+      }
+
+      const arrayBuffer = await res.arrayBuffer();
+      return Buffer.from(arrayBuffer);
+    }
+
+    throw new FacebookVideoValidationError(
+      "Video asset source missing (neither localFilePath nor assetUrl provided)."
+    );
   }
 
   /**

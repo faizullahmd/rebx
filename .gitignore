@@ -54,3 +54,6 @@ next-env.d.ts
 
 # temporary scratch & diagnostic files
 /scratch/
+
+#Test files 
+src/lib/__tests__/
