@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/session";
 import {
   createSocialPublishJob,
+  cancelPublishJob,
   type SocialPlatform,
   type SocialPublishJobStatus,
 } from "@/lib/data/social-publishing";
@@ -416,6 +417,48 @@ export async function getPublishJobsStatusAction(
       success: false,
       error: error?.message || "Failed to retrieve publishing job status.",
       jobs: [],
+    };
+  }
+}
+
+/* =====================================================================
+ * Action 4: Cancel Pending Publishing Job Action
+ * ===================================================================== */
+
+const cancelPublishJobInputSchema = z.object({
+  jobId: z.string().trim().min(1, "A publishing job ID is required.").max(128),
+});
+
+/**
+ * Cancels a publishing job that has not been claimed by a worker yet (status PENDING).
+ * Jobs already claimed, processing, published, failed or in an unknown outcome cannot be
+ * cancelled here; the data layer rejects them.
+ */
+export async function cancelPublishJobAction(
+  input: { jobId: string }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const admin = await requireRole("ADMIN");
+
+    const validated = cancelPublishJobInputSchema.safeParse(input);
+    if (!validated.success) {
+      return {
+        success: false,
+        error: validated.error.issues[0]?.message || "Invalid publishing job ID.",
+      };
+    }
+
+    await cancelPublishJob({
+      jobId: validated.data.jobId,
+      adminId: admin.id,
+      reason: "CANCELLED_BY_ADMIN",
+    });
+
+    return { success: true };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error?.message || "Failed to cancel the publishing job.",
     };
   }
 }
