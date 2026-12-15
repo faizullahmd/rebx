@@ -7,6 +7,7 @@ import { requireRole } from "@/lib/session";
 import {
   createSocialPublishJob,
   cancelPublishJob,
+  retryFailedPublishJob,
   type SocialPlatform,
   type SocialPublishJobStatus,
 } from "@/lib/data/social-publishing";
@@ -459,6 +460,36 @@ export async function cancelPublishJobAction(
     return {
       success: false,
       error: error?.message || "Failed to cancel the publishing job.",
+    };
+  }
+}
+
+/**
+ * Re-queues a FAILED publishing job so the worker tries it again. Only FAILED jobs are
+ * accepted; the data layer re-acquires the active lock and refuses if another job for the
+ * same video and account is already active.
+ */
+export async function retryPublishJobAction(
+  input: { jobId: string }
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const admin = await requireRole("ADMIN");
+
+    const validated = cancelPublishJobInputSchema.safeParse(input);
+    if (!validated.success) {
+      return {
+        success: false,
+        error: validated.error.issues[0]?.message || "Invalid publishing job ID.",
+      };
+    }
+
+    await retryFailedPublishJob({ jobId: validated.data.jobId, adminId: admin.id });
+
+    return { success: true };
+  } catch (error: any) {
+    return {
+      success: false,
+      error: error?.message || "Failed to retry the publishing job.",
     };
   }
 }

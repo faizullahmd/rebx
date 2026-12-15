@@ -1,7 +1,7 @@
 import { requireRole } from "@/lib/session";
 import { getProjectsDashboard } from "@/lib/data/video-studio";
 import { listSocialMediaAccounts } from "@/lib/data/social-accounts";
-import { listSocialPublishJobs } from "@/lib/data/social-publishing";
+import { listSocialPublishJobs, getLastAttemptErrors } from "@/lib/data/social-publishing";
 import VideoStudioWorkspace from "./VideoStudioWorkspace";
 import type { SafeSocialPublishHistoryItem } from "./PublishingHistoryTab";
 
@@ -43,6 +43,10 @@ export default async function VideoStudioPage({
     }),
   ]);
 
+  // For FAILED jobs, surface the most recent attempt's error so admins can judge whether a retry is worthwhile.
+  const failedJobIds = publishJobsResult.jobs.filter((j) => j.status === "FAILED").map((j) => j.id);
+  const lastErrors = await getLastAttemptErrors(failedJobIds).catch(() => new Map<string, string>());
+
   // Sanitize publishing job history items: strip worker leases, locks, internal hashes, and encrypted data
   const sanitizedPublishJobs: SafeSocialPublishHistoryItem[] = publishJobsResult.jobs.map((job) => ({
     id: job.id,
@@ -54,6 +58,7 @@ export default async function VideoStudioPage({
     maxRetries: job.maxRetries,
     publishedUrl: job.publishedUrl,
     platformPostId: job.platformPostId,
+    lastError: lastErrors.get(job.id) ?? null,
     createdAt: job.createdAt,
   }));
 

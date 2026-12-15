@@ -1399,6 +1399,113 @@ export async function confirmNotPublishedAndRetry(
 }
 
 /**
+ * Admin action: re-queues a FAILED job so the worker tries it again.
+ *
+ * A FAILED job has already released its activeLockKey, so the lock is re-acquired here
+ * (atomically, via the unique index) before the job returns to PENDING. If another active
+ * job now exists for the same render job + account, the retry is refused rather than risking
+ * a duplicate post. Only FAILED jobs qualify: UNKNOWN_OUTCOME needs a human to check the
+ * platform first (see confirmNotPublishedAndRetry).
+ *
+ * retryCount is reset so the fresh run gets its full automatic-retry budget, and the attempt
+ * number advances so earlier attempt rows are kept as history.
+ */
+export async function retryFailedPublishJob(params: {
+  jobId: string;
+  adminId: number;
+}): Promise<SocialPublishJob> {
+  const { jobId, adminId } = params;
+
+  const job = await prisma.socialPublishJob.findUnique({ where: { id: jobId } });
+  if (!job || job.isDeleted) {
+    throw new JobValidationError(`SocialPublishJob "${jobId}" not found.`);
+  }
+  if (job.status !== "FAILED") {
+    throw new JobValidationError(
+      `Cannot retry publish job with status "${job.status}". Only FAILED jobs can be retried.`
+    );
+  }
+  if (!job.renderJobId || !job.socialAccountId) {
+    throw new JobValidationError(
+      "Cannot retry: the video render or the social account for this job no longer exists. Create a new publishing dispatch instead."
+    );
+  }
+
+  const account = await prisma.socialMediaAccount.findUnique({
+    where: { id: job.socialAccountId },
+  });
+  if (!account) {
+    throw new JobValidationError("Cannot retry: the social account for this job no longer exists.");
+  }
+  if (account.status !== "CONNECTED") {
+    throw new JobValidationError(
+      `Cannot retry: social account "${account.platformAccountName || account.id}" is not connected (status: ${account.status}). Reconnect it first.`
+    );
+  }
+  if (account.connectedByAdminId !== adminId) {
+    throw new JobValidationError("Unauthorized: Admin does not own this connected social account.");
+  }
+
+  const activeLockKey = `${job.renderJobId}_${job.socialAccountId}`;
+  const admin = await prisma.user.findUnique({ where: { id: adminId } });
+
+  try {
+    return await prisma.$transaction(async (tx) => {
+      // Guarded on FAILED so two concurrent retries cannot both succeed.
+      const requeued = await tx.socialPublishJob.updateMany({
+        where: { id: jobId, status: "FAILED" },
+        data: {
+          status: "PENDING",
+          activeLockKey, // Unique index: throws P2002 if another job holds the lock
+          currentAttemptNumber: job.currentAttemptNumber + 1,
+          retryCount: 0,
+          leaseVersion: { increment: 1 },
+          workerId: null,
+          leaseExpiresAt: null,
+          lastHeartbeatAt: null,
+          progress: 0,
+          stage: "PENDING_RETRY",
+          completedAt: null,
+        },
+      });
+      if (requeued.count !== 1) {
+        throw new JobValidationError(
+          "Cannot retry publish job: its status changed before the retry completed."
+        );
+      }
+
+      await tx.socialPublishResolution.create({
+        data: {
+          jobId,
+          resolvedByAdminId: adminId,
+          historicalResolvedByAdminName: admin?.name || null,
+          resolutionType: "CONFIRMED_NOT_PUBLISHED_RETRY",
+          verificationType: null,
+          suppliedPostUrlOrId: null,
+          resolutionNotes: "Manual retry of a FAILED job from Publishing History.",
+          attemptNumberAtResolution: job.currentAttemptNumber,
+        },
+      });
+
+      const updated = await tx.socialPublishJob.findUnique({ where: { id: jobId } });
+      if (!updated) {
+        throw new JobValidationError(`SocialPublishJob "${jobId}" not found.`);
+      }
+      return updated;
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const active = await prisma.socialPublishJob.findUnique({ where: { activeLockKey } });
+      throw new PublishConcurrencyConflictError(
+        `Cannot retry: another publish job is already active for this video and account (Job ID: ${active?.id}, Status: ${active?.status}).`,
+        { conflictType: "ACTIVE_LOCK_KEY", existingJobId: active?.id, activeLockKey }
+      );
+    }
+    throw error;
+  }
+}
+
+/**
  * Cancels a job and clears the activeLockKey.
  * Cancellation is ONLY permitted when the job is in PENDING status.
  * Rejects jobs in CLAIMED, PROCESSING, UNKNOWN_OUTCOME, PUBLISHED, FAILED, or CANCELLED.
@@ -1555,6 +1662,27 @@ export async function listSocialPublishJobs(
     }
     throw error;
   }
+}
+
+/**
+ * Returns the error message of the most recent failed attempt for each given job
+ * (truncated), keyed by job ID. Jobs without a recorded error are omitted.
+ */
+export async function getLastAttemptErrors(jobIds: string[]): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  if (jobIds.length === 0) return result;
+
+  const attempts = await prisma.socialPublishAttempt.findMany({
+    where: { jobId: { in: jobIds }, errorMessage: { not: null } },
+    orderBy: { attemptNumber: "desc" },
+    select: { jobId: true, errorMessage: true },
+  });
+  for (const a of attempts) {
+    if (a.errorMessage && !result.has(a.jobId)) {
+      result.set(a.jobId, a.errorMessage.slice(0, 300));
+    }
+  }
+  return result;
 }
 
 /**
