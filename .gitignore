@@ -54,3 +54,12 @@ next-env.d.ts
 
 # temporary scratch & diagnostic files
 /scratch/
+/src/lib/_tests_/
+
+# Expo mobile app local build & cache files
+/mobile/node_modules/
+/mobile/.expo/
+/mobile/dist/
+/mobile/.env*.local
+/mobile/android/
+/mobile/ios/

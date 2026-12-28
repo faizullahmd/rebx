@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "RebX",
+    "slug": "rebx-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "rebx",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#0F172A",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.rebx.mobile"
+    },
+    "android": {
+      "package": "com.rebx.mobile"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-asset",
+      "expo-status-bar",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

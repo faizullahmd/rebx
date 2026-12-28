@@ -24,6 +24,7 @@ const groups: { title: string; items: { href: string; label: string }[] }[] = [
       { href: "/admin/dashboard/reviews", label: "Reviews" },
       { href: "/admin/dashboard/videos", label: "Videos" },
       { href: "/admin/dashboard/video-studio", label: "AI Video Studio" },
+      { href: "/admin/dashboard/blog", label: "Blog Management" },
       { href: "/admin/dashboard/tags", label: "Tags" },
       { href: "/admin/dashboard/email-templates", label: "Email templates" },
       { href: "/admin/dashboard/email-layout", label: "Email layout" },

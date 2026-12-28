@@ -214,6 +214,7 @@ model User {
   oauthStates           OAuthState[]            @relation("AdminOAuthStates")
   adminSocialPublishJobs  SocialPublishJob[]        @relation("AdminInitiatedSocialPublishJobs")
   adminPublishResolutions SocialPublishResolution[] @relation("AdminResolutions")
+  approvedBlogPosts       BlogPost[]                @relation("AdminApprovedBlogPosts")
 
   @@index([role])
 }
@@ -845,6 +846,7 @@ model VideoProject {
   versions       VideoVersion[]
   renderJobs     VideoRenderJob[]
   socialPublishJobs SocialPublishJob[] @relation("VideoProjectSocialPublishJobs")
+  blogPost       BlogPost?          @relation("VideoProjectBlogPost")
   approvedAt     DateTime?
   createdAt      DateTime           @default(now())
   updatedAt      DateTime           @updatedAt
@@ -1124,4 +1126,77 @@ model SocialPublishResolution {
   @@index([jobId, createdAt])
   @@index([resolvedByAdminId])
 }
+
+enum BlogPostStatus {
+  PENDING_REVIEW
+  APPROVED
+  SCHEDULED
+  PUBLISHED
+  REJECTED
+}
+
+enum BlogGenerationStatus {
+  STARTED
+  SUCCESS
+  SKIPPED
+  FAILED
+}
+
+model BlogPost {
+  id                 String         @id @default(cuid())
+  slug               String         @unique @db.VarChar(255)
+  title              String         @db.VarChar(255)
+  seoTitle           String         @db.VarChar(255)
+  metaDescription    String         @db.VarChar(320)
+  excerpt            String?        @db.Text
+  content            String         @db.LongText
+  coverImageUrl      String?        @db.Text
+  images             Json?
+  tags               Json?
+  readingTimeMinutes Int            @default(5)
+  wordCount          Int            @default(0)
+  status             BlogPostStatus @default(PENDING_REVIEW)
+
+  sourceProjectId    String?        @unique
+  sourceProject      VideoProject?  @relation("VideoProjectBlogPost", fields: [sourceProjectId], references: [id], onDelete: SetNull)
+  sourceSocialJobId  String?        @db.VarChar(128)
+  sourceSnapshot     Json?
+
+  approvedById       Int?
+  approvedBy         User?          @relation("AdminApprovedBlogPosts", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt         DateTime?
+  rejectedAt         DateTime?
+  rejectionReason    String?        @db.Text
+  scheduledFor       DateTime?
+  publishedAt        DateTime?
+
+  generationLogs     BlogGenerationLog[]
+
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@index([status, publishedAt])
+  @@index([status, scheduledFor])
+  @@index([createdAt])
+}
+
+model BlogGenerationLog {
+  id              String               @id @default(cuid())
+  blogPostId      String?
+  blogPost        BlogPost?            @relation(fields: [blogPostId], references: [id], onDelete: SetNull)
+  sourceProjectId String?              @db.VarChar(128)
+  triggerType     String               @db.VarChar(64)
+  status          BlogGenerationStatus @default(STARTED)
+  attemptNumber   Int                  @default(1)
+  modelName       String?              @db.VarChar(128)
+  message         String?              @db.Text
+  errorDetails    Json?
+  createdAt       DateTime             @default(now())
+  completedAt     DateTime?
+
+  @@index([status, createdAt])
+  @@index([sourceProjectId])
+  @@index([blogPostId])
+}
+
 
