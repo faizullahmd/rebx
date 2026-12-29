@@ -47,7 +47,7 @@ export async function GET(
         include: { images: { orderBy: { sortOrder: "asc" }, take: 1 } },
       }),
       prisma.review.findMany({
-        where: { agentId: user.id },
+        where: { agentId: user.id, isVerified: true },
         orderBy: { createdAt: "desc" },
         take: 10,
         select: {

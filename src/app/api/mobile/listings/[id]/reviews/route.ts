@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { getMobileAuthUser } from "@/lib/mobile-auth";
+import { submitReview } from "@/lib/data/reviews";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +17,7 @@ export async function GET(
   }
 
   const reviews = await prisma.review.findMany({
-    where: { listingId },
+    where: { listingId, isVerified: true },
     orderBy: { createdAt: "desc" },
     take: 30,
     select: {
@@ -51,15 +53,6 @@ export async function POST(
     }
 
     const body = await req.json().catch(() => null);
-    const rating = Math.min(5, Math.max(1, Math.round(Number(body?.rating || 5))));
-    const comment = typeof body?.comment === "string" ? body.comment.trim() : "";
-
-    if (comment.length < 5) {
-      return NextResponse.json(
-        { success: false, error: "Please write at least 5 characters for your review." },
-        { status: 400 }
-      );
-    }
 
     const listing = await prisma.listing.findUnique({
       where: { id: listingId },
@@ -69,30 +62,21 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Listing not found." }, { status: 404 });
     }
 
-    const review = await prisma.review.create({
-      data: {
-        name: user.name,
-        role: user.role === "CUSTOMER" ? "Verified Buyer" : user.role,
-        rating,
-        comment,
-        agentId: listing.agentId,
-        listingId: listing.id,
-        isVerified: true,
-      },
-      select: {
-        id: true,
-        name: true,
-        role: true,
-        rating: true,
-        comment: true,
-        createdAt: true,
-      },
-    });
+    const result = await submitReview(
+      user,
+      { agentId: listing.agentId, listingId: listing.id },
+      { rating: body?.rating ?? 5, comment: body?.comment },
+    );
+    if (!result.success) {
+      return NextResponse.json({ success: false, error: result.error }, { status: result.status });
+    }
+
+    revalidatePath("/admin/dashboard/reviews");
 
     return NextResponse.json(
       {
         success: true,
-        data: { ...review, createdAt: review.createdAt.toISOString() },
+        data: { ...result.review, createdAt: result.review.createdAt.toISOString() },
       },
       { status: 201 }
     );
