@@ -58,7 +58,8 @@ export async function POST(
       return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 });
     }
 
-    const senderRole = deal.agentId === user.id ? "AGENT" : "CUSTOMER";
+    const senderRole =
+      user.role === "ADMIN" || deal.agentId === user.id ? "AGENT" : "CUSTOMER";
 
     const created = await prisma.$transaction(async (tx) => {
       const msg = await tx.dealMessage.create({
