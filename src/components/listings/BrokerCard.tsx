@@ -66,6 +66,7 @@ export function BrokerCard({
   const [reviewComment, setReviewComment] = useState("");
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -308,10 +309,21 @@ export function BrokerCard({
                         placeholder="Share your experience working with this agent..."
                         className="w-full rounded-lg border border-gray-300 bg-white p-2.5 text-xs focus:border-gray-900 focus:outline-none"
                       />
+                      {reviewError && (
+                        <p role="alert" className="text-xs font-medium text-red-700">
+                          {reviewError}{" "}
+                          {reviewError.startsWith("Please log in") && (
+                            <Link href="/login" className="underline">
+                              Log in
+                            </Link>
+                          )}
+                        </p>
+                      )}
                       <div className="flex justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => {
+                            setReviewError(null);
                             setShowWriteReview(false);
                             setReviewComment("");
                           }}
@@ -323,20 +335,24 @@ export function BrokerCard({
                           type="button"
                           disabled={isSubmittingReview || !reviewComment.trim()}
                           onClick={async () => {
-                            if (!reviewComment.trim()) return;
+                            if (!reviewComment.trim() || !agentId) return;
                             setIsSubmittingReview(true);
+                            setReviewError(null);
                             try {
-                              if (agentId) {
-                                await submitAgentReview({
-                                  agentId,
-                                  listingId,
-                                  rating: userRating,
-                                  comment: reviewComment,
-                                });
+                              const result = await submitAgentReview({
+                                agentId,
+                                listingId,
+                                rating: userRating,
+                                comment: reviewComment,
+                              });
+                              if (result.success) {
+                                setReviewSubmitted(true);
+                              } else {
+                                setReviewError(result.error);
                               }
-                              setReviewSubmitted(true);
                             } catch (e) {
                               console.error(e);
+                              setReviewError("Failed to submit review. Please try again.");
                             } finally {
                               setIsSubmittingReview(false);
                             }

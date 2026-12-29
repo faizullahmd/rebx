@@ -77,14 +77,13 @@ export default function ListingDetailScreen() {
     setSubmittingReview(true);
     setFeedback(null);
     try {
-      const created = await submitListingReview(listing.id, {
+      await submitListingReview(listing.id, {
         rating: ratingInput,
         comment: reviewComment.trim(),
       });
-      setReviews((prev) => [created, ...prev]);
       setReviewComment("");
       setRatingInput(5);
-      setFeedback("Review submitted!");
+      setFeedback("Thank you! Your review will appear once it has been verified.");
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : "Could not submit review.");
     } finally {
