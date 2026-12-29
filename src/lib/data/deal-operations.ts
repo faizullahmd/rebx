@@ -51,7 +51,7 @@ import {
 import {
   notifyAgentNewLead,
 } from "@/lib/whatsapp";
-import type { DealStage, Role } from "@prisma/client";
+import type { DealStage, Role, Prisma } from "@prisma/client";
 
 export interface DealActor {
   id: number;
@@ -515,6 +515,21 @@ export async function makeDealOffer(
   return { success: true };
 }
 
+const ALREADY_ANSWERED = "This offer has already been responded to.";
+
+/** Moves an offer out of PENDING. False means another response got there first. */
+async function claimPendingOffer(
+  tx: Prisma.TransactionClient,
+  messageId: number,
+  offerStatus: "ACCEPTED" | "REJECTED" | "EXPIRED"
+) {
+  const { count } = await tx.dealMessage.updateMany({
+    where: { id: messageId, offerStatus: "PENDING" },
+    data: { offerStatus },
+  });
+  return count === 1;
+}
+
 export async function acceptOffer(
   { user, deal, participantRole }: DealParticipant,
   messageId: number,
@@ -531,7 +546,7 @@ export async function acceptOffer(
   }
 
   // Only the OTHER party can accept
-  if (offer.senderRole === participantRole) {
+  if (offer.senderId === user.id || offer.senderRole === participantRole) {
     return { success: false, message: "You cannot accept your own offer." };
   }
 
@@ -542,20 +557,19 @@ export async function acceptOffer(
   const formattedAmount = formatListingPrice(offer.amount, deal.listing.currency);
 
   if (offer.expiresAt && offer.expiresAt < new Date()) {
-    await prisma.$transaction([
-      prisma.dealMessage.update({
-        where: { id: messageId },
-        data: { offerStatus: "EXPIRED" },
-      }),
-      prisma.dealMessage.create({
+    const expiredNow = await prisma.$transaction(async (tx) => {
+      if (!(await claimPendingOffer(tx, messageId, "EXPIRED"))) return false;
+      await tx.dealMessage.create({
         data: {
           dealId,
           senderRole: "SYSTEM",
           type: "EVENT",
           text: `Offer of ${formattedAmount} expired`,
         },
-      }),
-    ]);
+      });
+      return true;
+    });
+    if (!expiredNow) return { success: false, message: "This offer has expired." };
 
     try {
       const host = requestHost ?? "localhost:3000";
@@ -591,28 +605,27 @@ export async function acceptOffer(
     return { success: false, message: "This offer has expired." };
   }
 
-  await prisma.$transaction([
-    prisma.dealMessage.update({
-      where: { id: messageId },
-      data: { offerStatus: "ACCEPTED" },
-    }),
-    prisma.dealMessage.create({
+  const accepted = await prisma.$transaction(async (tx) => {
+    if (!(await claimPendingOffer(tx, messageId, "ACCEPTED"))) return false;
+    await tx.dealMessage.create({
       data: {
         dealId,
         senderRole: "SYSTEM",
         type: "EVENT",
         text: `Offer accepted: ${formattedAmount}. Stage changed to Under contract`,
       },
-    }),
-    prisma.deal.update({
+    });
+    await tx.deal.update({
       where: { id: dealId },
       data: {
         stage: "UNDER_CONTRACT",
         offerAmount: offer.amount,
         updatedAt: new Date(),
       },
-    }),
-  ]);
+    });
+    return true;
+  });
+  if (!accepted) return { success: false, message: ALREADY_ANSWERED };
 
   // Send notification email in safe try/catch
   try {
@@ -667,7 +680,7 @@ export async function rejectOffer(
   }
 
   // Only the OTHER party can reject
-  if (offer.senderRole === participantRole) {
+  if (offer.senderId === user.id || offer.senderRole === participantRole) {
     return { success: false, message: "You cannot reject your own offer." };
   }
 
@@ -678,24 +691,23 @@ export async function rejectOffer(
   const formattedAmount = formatListingPrice(offer.amount, deal.listing.currency);
   const rejectNote = reason ? ` (${reason})` : "";
 
-  await prisma.$transaction([
-    prisma.dealMessage.update({
-      where: { id: messageId },
-      data: { offerStatus: "REJECTED" },
-    }),
-    prisma.dealMessage.create({
+  const rejected = await prisma.$transaction(async (tx) => {
+    if (!(await claimPendingOffer(tx, messageId, "REJECTED"))) return false;
+    await tx.dealMessage.create({
       data: {
         dealId,
         senderRole: "SYSTEM",
         type: "EVENT",
         text: `Offer of ${formattedAmount} rejected${rejectNote}`,
       },
-    }),
-    prisma.deal.update({
+    });
+    await tx.deal.update({
       where: { id: dealId },
       data: { updatedAt: new Date() },
-    }),
-  ]);
+    });
+    return true;
+  });
+  if (!rejected) return { success: false, message: ALREADY_ANSWERED };
 
   // Send notification email in safe try/catch
   try {
