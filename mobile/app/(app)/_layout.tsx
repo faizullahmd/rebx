@@ -19,6 +19,14 @@ export default function AppLayout() {
     >
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen
+        name="search"
+        options={{
+          ...headerDefaults,
+          title: "Search Properties",
+          presentation: "modal",
+        }}
+      />
+      <Stack.Screen
         name="listing/[id]"
         options={{ ...headerDefaults, title: "Property Details" }}
       />

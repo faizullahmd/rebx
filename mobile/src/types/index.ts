@@ -13,9 +13,25 @@ export interface AuthPayload {
   user: AuthUser;
 }
 
+export interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+export type ListingSortOption =
+  | "newest"
+  | "price_asc"
+  | "price_desc"
+  | "area_asc"
+  | "area_desc";
+
 export interface ApiResponse<T> {
   success: boolean;
   data?: T;
+  pagination?: PaginationMeta;
   error?: string;
   message?: string;
   errors?: Record<string, string[] | undefined>;
