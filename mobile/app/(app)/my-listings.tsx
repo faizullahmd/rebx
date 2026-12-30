@@ -89,50 +89,54 @@ export default function MyListingsScreen() {
             const badge = STATUS_STYLE[item.status] ?? STATUS_STYLE.DRAFT;
             return (
               <View style={styles.card}>
-                {img ? (
-                  <Image source={{ uri: img }} style={styles.image} resizeMode="cover" />
-                ) : null}
-                <View style={styles.body}>
-                  <View style={styles.badgeRow}>
-                    <Text
-                      style={[
-                        styles.status,
-                        { backgroundColor: badge.bg, color: badge.fg },
-                      ]}
-                    >
-                      {item.status}
+                <Pressable
+                  onPress={() => router.push(`/(app)/listing/${item.id}` as Href)}
+                >
+                  {img ? (
+                    <Image source={{ uri: img }} style={styles.image} resizeMode="cover" />
+                  ) : null}
+                  <View style={styles.body}>
+                    <View style={styles.badgeRow}>
+                      <Text
+                        style={[
+                          styles.status,
+                          { backgroundColor: badge.bg, color: badge.fg },
+                        ]}
+                      >
+                        {item.status}
+                      </Text>
+                      <Text style={styles.metaSmall}>
+                        {item.dealCount} deals · {item.videoCount} videos
+                      </Text>
+                    </View>
+
+                    <Text style={styles.price}>{formatListingPrice(item)}</Text>
+                    <Text style={styles.title} numberOfLines={2}>
+                      {item.title}
                     </Text>
-                    <Text style={styles.metaSmall}>
-                      {item.dealCount} deals · {item.videoCount} videos
+                    <Text style={styles.loc}>
+                      {item.addressLine}, {item.city}
                     </Text>
                   </View>
+                </Pressable>
 
-                  <Text style={styles.price}>{formatListingPrice(item)}</Text>
-                  <Text style={styles.title} numberOfLines={2}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.loc}>
-                    {item.addressLine}, {item.city}
-                  </Text>
-
-                  <View style={styles.actionsRow}>
-                    <Pressable
-                      style={styles.editBtn}
-                      onPress={() =>
-                        router.push(`/(app)/edit-listing/${item.id}` as Href)
-                      }
-                    >
-                      <Text style={styles.editText}>Edit Property</Text>
-                    </Pressable>
-                    <Pressable
-                      style={styles.videoBtn}
-                      onPress={() =>
-                        router.push(`/(app)/listing-videos/${item.id}` as Href)
-                      }
-                    >
-                      <Text style={styles.videoText}>Videos ({item.videoCount})</Text>
-                    </Pressable>
-                  </View>
+                <View style={[styles.actionsRow, { paddingHorizontal: 14, paddingBottom: 14, marginTop: 0 }]}>
+                  <Pressable
+                    style={styles.editBtn}
+                    onPress={() =>
+                      router.push(`/(app)/edit-listing/${item.id}` as Href)
+                    }
+                  >
+                    <Text style={styles.editText}>Edit Property</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.videoBtn}
+                    onPress={() =>
+                      router.push(`/(app)/listing-videos/${item.id}` as Href)
+                    }
+                  >
+                    <Text style={styles.videoText}>Videos ({item.videoCount})</Text>
+                  </Pressable>
                 </View>
               </View>
             );

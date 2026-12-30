@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { getListingById } from "@/lib/data/listings";
+import { getMobileAuthUser } from "@/lib/mobile-auth";
 import { prisma } from "@/lib/prisma";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _req: Request,
+  req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
@@ -19,11 +20,25 @@ export async function GET(
     }
 
     const listing = await getListingById(listingId);
-    if (!listing || listing.status !== "ACTIVE") {
+    if (!listing) {
       return NextResponse.json(
         { success: false, error: "Listing not found." },
         { status: 404 }
       );
+    }
+
+    if (listing.status !== "ACTIVE") {
+      const user = await getMobileAuthUser(req);
+      // The same people who see it under My Listings.
+      const isOwnerOrAdmin =
+        user &&
+        (user.role === "ADMIN" || listing.agent?.id === user.id || listing.developerId === user.id);
+      if (!isOwnerOrAdmin) {
+        return NextResponse.json(
+          { success: false, error: "Listing not found." },
+          { status: 404 }
+        );
+      }
     }
 
     const agentRecord = listing.agent

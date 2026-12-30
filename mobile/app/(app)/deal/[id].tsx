@@ -20,6 +20,7 @@ import {
   useRouter,
   type Href,
 } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   fetchDealDetail,
   respondToOffer,
@@ -67,6 +68,7 @@ export default function DealDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { user } = useAuth();
+  const insets = useSafeAreaInsets();
   const [deal, setDeal] = useState<DealDetail | null>(null);
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
@@ -463,7 +465,7 @@ export default function DealDetailScreen() {
       </ScrollView>
 
       {/* Modern Composer with Offer Button */}
-      <View style={styles.composer}>
+      <View style={[styles.composer, { paddingBottom: 10 + insets.bottom }]}>
         <Pressable
           style={styles.offerBtn}
           onPress={() => setShowOfferModal(true)}
@@ -505,7 +507,7 @@ export default function DealDetailScreen() {
             style={styles.modalTap}
             onPress={() => setShowOfferModal(false)}
           />
-          <View style={styles.modalSheet}>
+          <View style={[styles.modalSheet, { paddingBottom: 28 + insets.bottom }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Send Formal Offer</Text>
               <Pressable onPress={() => setShowOfferModal(false)}>
