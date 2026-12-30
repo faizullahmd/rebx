@@ -1,8 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { colors } from "@/theme/colors";
 
 export default function TabsLayout() {
+  const insets = useSafeAreaInsets();
+
   return (
     <Tabs
       screenOptions={{
@@ -20,8 +23,8 @@ export default function TabsLayout() {
           backgroundColor: colors.white,
           borderTopColor: "#E2E8F0",
           borderTopWidth: 1,
-          height: 64,
-          paddingBottom: 9,
+          height: 64 + insets.bottom,
+          paddingBottom: 9 + insets.bottom,
           paddingTop: 7,
           elevation: 8,
           shadowColor: "#0F172A",

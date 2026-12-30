@@ -17,6 +17,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { fetchListingById } from "@/api/listings";
 import { createInquiry } from "@/api/deals";
 import { fetchListingReviews, submitListingReview } from "@/api/reviews";
@@ -30,6 +31,7 @@ const SCREEN_WIDTH = Dimensions.get("window").width;
 export default function ListingDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [listing, setListing] = useState<ListingDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -174,7 +176,10 @@ export default function ListingDetailScreen() {
     <View style={styles.root}>
       <ScrollView
         style={styles.container}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: 100 + insets.bottom },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* Full-Width Swipeable Photo Carousel */}
@@ -509,7 +514,7 @@ export default function ListingDetailScreen() {
       </ScrollView>
 
       {/* Sticky Bottom Action Bar */}
-      <View style={styles.stickyBar}>
+      <View style={[styles.stickyBar, { paddingBottom: 12 + insets.bottom }]}>
         <Pressable
           style={[styles.stickySaveBtn, saved && styles.stickySaveBtnActive]}
           onPress={() => void handleToggleShortlist()}
@@ -546,7 +551,7 @@ export default function ListingDetailScreen() {
             style={styles.modalBackdropTap}
             onPress={() => setShowInquiryModal(false)}
           />
-          <View style={styles.modalSheet}>
+          <View style={[styles.modalSheet, { paddingBottom: 28 + insets.bottom }]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Send Inquiry</Text>
               <Pressable onPress={() => setShowInquiryModal(false)}>

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -14,13 +14,30 @@ import {
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { fetchListings } from "@/api/listings";
+import { fetchListingsPage } from "@/api/listings";
 import { fetchShortlist, toggleShortlist } from "@/api/shortlist";
 import { useAuth } from "@/auth/AuthContext";
 import RebxLogo from "@/components/RebxLogo";
-import type { ListingSummary } from "@/types";
+import SelectedFilterChips from "@/components/search/SelectedFilterChips";
+import {
+  EMPTY_SEARCH_FILTERS,
+  cloneSearchFilters,
+  countActiveFilters,
+  filtersToQueryParams,
+  type SearchFiltersState,
+} from "@/components/search/searchTypes";
+import {
+  getAppliedSearchFilters,
+  getAppliedSearchVersion,
+  setAppliedSearchFilters,
+  subscribeSearchFilters,
+} from "@/state/searchFilterStore";
+import type { ListingSortOption, ListingSummary, PaginationMeta } from "@/types";
 import { formatListingPrice, resolveMediaUrl } from "@/utils/media";
 import { colors } from "@/theme/colors";
+
+const PAGE_SIZE = 10;
+const SEARCH_DEBOUNCE_MS = 300;
 
 type QuickFilter =
   | "ALL"
@@ -32,88 +49,235 @@ type QuickFilter =
 
 const FILTERS: Array<{ key: QuickFilter; label: string }> = [
   { key: "ALL", label: "All" },
-  { key: "FOR_SALE", label: "For Sale" },
-  { key: "FOR_RENT", label: "For Rent" },
+  { key: "FOR_SALE", label: "Buy" },
+  { key: "FOR_RENT", label: "Rent / PG" },
   { key: "APARTMENT", label: "Apartment" },
   { key: "VILLA", label: "Villa" },
   { key: "COMMERCIAL", label: "Commercial" },
 ];
 
+const SORT_OPTIONS: Array<{ key: ListingSortOption; label: string }> = [
+  { key: "newest", label: "Newest" },
+  { key: "price_asc", label: "Price ↑" },
+  { key: "price_desc", label: "Price ↓" },
+  { key: "area_asc", label: "Area ↑" },
+  { key: "area_desc", label: "Area ↓" },
+];
+
+function isQuickFilterActive(filter: QuickFilter, state: SearchFiltersState): boolean {
+  switch (filter) {
+    case "FOR_SALE":
+      return state.purpose === "BUY" && state.propertyTypes.length === 0;
+    case "FOR_RENT":
+      return state.purpose === "RENT" && state.propertyTypes.length === 0;
+    case "COMMERCIAL":
+      return state.purpose === "COMMERCIAL" && state.propertyTypes.length === 0;
+    case "APARTMENT":
+      return state.propertyTypes.length === 1 && state.propertyTypes[0] === "APARTMENT";
+    case "VILLA":
+      return state.propertyTypes.length === 1 && state.propertyTypes[0] === "VILLA";
+    case "ALL":
+    default:
+      return state.purpose === "ALL" && state.propertyTypes.length === 0;
+  }
+}
+
+function applyQuickFilter(prev: SearchFiltersState, filter: QuickFilter): SearchFiltersState {
+  switch (filter) {
+    case "FOR_SALE":
+      return { ...prev, purpose: "BUY", propertyTypes: [] };
+    case "FOR_RENT":
+      return { ...prev, purpose: "RENT", propertyTypes: [] };
+    case "COMMERCIAL":
+      return {
+        ...prev,
+        purpose: "COMMERCIAL",
+        propertyTypes: [],
+        bedroomsList: [],
+        bathrooms: "",
+        facings: [],
+      };
+    case "APARTMENT":
+      return { ...prev, purpose: "ALL", propertyTypes: ["APARTMENT"] };
+    case "VILLA":
+      return { ...prev, purpose: "ALL", propertyTypes: ["VILLA"] };
+    case "ALL":
+    default:
+      return { ...prev, purpose: "ALL", propertyTypes: [] };
+  }
+}
+
 export default function ExploreScreen() {
   const router = useRouter();
   const { user } = useAuth();
   const [items, setItems] = useState<ListingSummary[]>([]);
+  const [pagination, setPagination] = useState<PaginationMeta>({
+    page: 1,
+    limit: PAGE_SIZE,
+    total: 0,
+    totalPages: 0,
+    hasMore: false,
+  });
   const [savedIds, setSavedIds] = useState<Set<number>>(new Set());
   const [query, setQuery] = useState("");
-  const [activeFilter, setActiveFilter] = useState<QuickFilter>("ALL");
-  const [showMoreFilters, setShowMoreFilters] = useState(false);
-  const [cityFilter, setCityFilter] = useState("");
-  const [minPrice, setMinPrice] = useState("");
-  const [maxPrice, setMaxPrice] = useState("");
-  const [bedroomsFilter, setBedroomsFilter] = useState<string>("");
+  const [searchFilters, setSearchFilters] = useState<SearchFiltersState>(() =>
+    getAppliedSearchFilters()
+  );
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const requestIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const didMountDebounceRef = useRef(false);
+  const lastSubmittedQueryRef = useRef("");
+  const lastAppliedVersionRef = useRef(getAppliedSearchVersion());
+  const queryRef = useRef(query);
+  const searchFiltersRef = useRef(searchFilters);
+
+  queryRef.current = query;
+  searchFiltersRef.current = searchFilters;
+
+  useEffect(() => {
+    return subscribeSearchFilters((next) => {
+      lastAppliedVersionRef.current = getAppliedSearchVersion();
+      searchFiltersRef.current = next;
+      setSearchFilters(next);
+    });
+  }, []);
+
   const load = useCallback(
-    async (
-      searchText?: string,
-      isRefresh = false,
-      overrides?: {
-        city?: string;
-        minPrice?: string;
-        maxPrice?: string;
-        bedrooms?: string;
+    async (options?: {
+      q?: string;
+      filters?: SearchFiltersState;
+      page?: number;
+      append?: boolean;
+      isRefresh?: boolean;
+      refreshShortlist?: boolean;
+    }) => {
+      const targetPage = options?.page ?? 1;
+      const append = options?.append ?? false;
+      const isRefresh = options?.isRefresh ?? false;
+      const searchQ = options?.q !== undefined ? options.q : queryRef.current;
+      const activeFilters = options?.filters ?? searchFiltersRef.current;
+
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        abortRef.current?.abort();
+        if (isRefresh) setRefreshing(true);
+        else setLoading(true);
       }
-    ) => {
-      if (isRefresh) setRefreshing(true);
-      else setLoading(true);
+
+      const controller = new AbortController();
+      if (!append) {
+        abortRef.current = controller;
+      }
+      const reqId = ++requestIdRef.current;
       setError(null);
+
       try {
-        const [listingsData, shortlistData] = await Promise.all([
-          fetchListings({
-            q: searchText,
-            city: overrides ? overrides.city : cityFilter,
-            minPrice: overrides ? overrides.minPrice : minPrice,
-            maxPrice: overrides ? overrides.maxPrice : maxPrice,
-            bedrooms: overrides ? overrides.bedrooms : bedroomsFilter,
-          }),
-          fetchShortlist().catch(() => []),
+        const shouldFetchShortlist = options?.refreshShortlist ?? !append;
+        const apiParams = filtersToQueryParams(activeFilters, {
+          q: searchQ,
+          page: targetPage,
+          limit: PAGE_SIZE,
+        });
+
+        const [pageRes, shortlistData] = await Promise.all([
+          fetchListingsPage(apiParams, { signal: controller.signal }),
+          shouldFetchShortlist ? fetchShortlist().catch(() => []) : Promise.resolve(null),
         ]);
-        setItems(listingsData);
-        setSavedIds(new Set(shortlistData.map((s) => s.listingId)));
+
+        if (reqId !== requestIdRef.current) return;
+
+        setPagination(pageRes.pagination);
+        if (append) {
+          setItems((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            const uniqueNew = pageRes.items.filter((x) => !seen.has(x.id));
+            return [...prev, ...uniqueNew];
+          });
+        } else {
+          setItems(pageRes.items);
+        }
+
+        if (shortlistData !== null) {
+          setSavedIds(new Set(shortlistData.map((s) => s.listingId)));
+        }
+        lastSubmittedQueryRef.current = searchQ;
       } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+        if (reqId !== requestIdRef.current) return;
         setError(err instanceof Error ? err.message : "Failed to load listings.");
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (reqId === requestIdRef.current) {
+          setLoading(false);
+          setLoadingMore(false);
+          setRefreshing(false);
+        }
       }
     },
-    [cityFilter, minPrice, maxPrice, bedroomsFilter]
+    []
   );
 
-  const activeAdvCount = [cityFilter, minPrice, maxPrice, bedroomsFilter].filter(
-    (v) => v.trim().length > 0
-  ).length;
+  const activeAdvCount = countActiveFilters(searchFilters);
 
   useFocusEffect(
     useCallback(() => {
-      void load(query);
-    }, [load]) // eslint-disable-line react-hooks/exhaustive-deps
+      const storeVersion = getAppliedSearchVersion();
+      const latest = getAppliedSearchFilters();
+      if (storeVersion !== lastAppliedVersionRef.current) {
+        lastAppliedVersionRef.current = storeVersion;
+        searchFiltersRef.current = latest;
+        setSearchFilters(latest);
+      }
+      void load({ filters: latest, page: 1, append: false, refreshShortlist: true });
+      return () => {
+        abortRef.current?.abort();
+      };
+    }, [load])
   );
 
-  const filteredItems = useMemo(() => {
-    if (activeFilter === "ALL") return items;
-    return items.filter((item) => {
-      if (activeFilter === "FOR_SALE" || activeFilter === "FOR_RENT") {
-        return item.transactionType === activeFilter;
-      }
-      if (activeFilter === "COMMERCIAL") {
-        return item.propertyCategory === "COMMERCIAL";
-      }
-      return item.propertyType === activeFilter;
-    });
-  }, [items, activeFilter]);
+  // Debounce search typing so we don't fire a request per keystroke
+  useEffect(() => {
+    if (!didMountDebounceRef.current) {
+      didMountDebounceRef.current = true;
+      return;
+    }
+    if (query === lastSubmittedQueryRef.current) return;
+
+    const timer = setTimeout(() => {
+      void load({ q: query, page: 1, append: false, refreshShortlist: false });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query, load]);
+
+  function commitFilters(next: SearchFiltersState) {
+    setSearchFilters(next);
+    setAppliedSearchFilters(next);
+    void load({ filters: next, page: 1, append: false, refreshShortlist: false });
+  }
+
+  function handleQuickFilterPress(nextFilter: QuickFilter) {
+    const next = applyQuickFilter(searchFilters, nextFilter);
+    commitFilters(next);
+  }
+
+  function handleSortPress(nextSort: ListingSortOption) {
+    if (nextSort === searchFilters.sort) return;
+    commitFilters({ ...searchFilters, sort: nextSort });
+  }
+
+  function handleClearAllFilters() {
+    commitFilters(cloneSearchFilters(EMPTY_SEARCH_FILTERS));
+  }
+
+  function handleLoadMore() {
+    if (loading || loadingMore || refreshing || !pagination.hasMore) return;
+    void load({ page: pagination.page + 1, append: true, refreshShortlist: false });
+  }
 
   async function handleToggleSave(listingId: number) {
     // Optimistic toggle for crisp feel
@@ -266,36 +430,39 @@ export default function ExploreScreen() {
             placeholder="Search city, project, or developer..."
             placeholderTextColor={colors.slate400}
             returnKeyType="search"
-            onSubmitEditing={() => void load(query)}
+            onSubmitEditing={() => void load({ q: query, page: 1, append: false, refreshShortlist: false })}
           />
           {query.length > 0 ? (
             <Pressable
               onPress={() => {
                 setQuery("");
-                void load("");
+                void load({ q: "", page: 1, append: false, refreshShortlist: false });
               }}
             >
               <Ionicons name="close-circle" size={18} color={colors.slate400} />
             </Pressable>
           ) : null}
-          <Pressable style={styles.goBtn} onPress={() => void load(query)}>
+          <Pressable
+            style={styles.goBtn}
+            onPress={() => void load({ q: query, page: 1, append: false, refreshShortlist: false })}
+          >
             <Ionicons name="arrow-forward" size={16} color={colors.white} />
           </Pressable>
         </View>
 
-        {/* Horizontal Filter Pills */}
+        {/* Horizontal Filter Pills (server-side) */}
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filtersRow}
         >
           {FILTERS.map((f) => {
-            const active = activeFilter === f.key;
+            const active = isQuickFilterActive(f.key, searchFilters);
             return (
               <Pressable
                 key={f.key}
                 style={[styles.filterPill, active && styles.filterPillActive]}
-                onPress={() => setActiveFilter(f.key)}
+                onPress={() => handleQuickFilterPress(f.key)}
               >
                 <Text
                   style={[
@@ -310,10 +477,36 @@ export default function ExploreScreen() {
           })}
         </ScrollView>
 
-        {/* Option B: Collapsible More Filters Row */}
+        {/* Sort Row (server-side) */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.sortRow}
+        >
+          <View style={styles.sortLabelWrap}>
+            <Ionicons name="swap-vertical-outline" size={13} color={colors.slate600} />
+            <Text style={styles.sortLabel}>Sort:</Text>
+          </View>
+          {SORT_OPTIONS.map((opt) => {
+            const active = searchFilters.sort === opt.key;
+            return (
+              <Pressable
+                key={opt.key}
+                style={[styles.sortPill, active && styles.sortPillActive]}
+                onPress={() => handleSortPress(opt.key)}
+              >
+                <Text style={[styles.sortPillText, active && styles.sortPillTextActive]}>
+                  {opt.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+
+        {/* Guided Search / Filters Button */}
         <Pressable
           style={styles.moreToggle}
-          onPress={() => setShowMoreFilters((prev) => !prev)}
+          onPress={() => router.push("/(app)/search" as Href)}
         >
           <View style={styles.moreToggleLeft}>
             <Ionicons
@@ -327,117 +520,28 @@ export default function ExploreScreen() {
                 activeAdvCount > 0 && { color: colors.emeraldText },
               ]}
             >
-              More Filters (City, Price, BHK)
+              Guided Search & Filters
               {activeAdvCount > 0 ? ` · ${activeAdvCount} active` : ""}
             </Text>
           </View>
-          <Ionicons
-            name={showMoreFilters ? "chevron-up" : "chevron-down"}
-            size={16}
-            color={colors.slate600}
-          />
+          <Ionicons name="chevron-forward" size={16} color={colors.slate600} />
         </Pressable>
 
-        {showMoreFilters ? (
-          <View style={styles.inlineFilterPanel}>
-            <Text style={styles.filterLabel}>City</Text>
-            <TextInput
-              style={styles.filterInput}
-              value={cityFilter}
-              onChangeText={setCityFilter}
-              placeholder="e.g. Hyderabad"
-              placeholderTextColor={colors.slate400}
-            />
-
-            <View style={{ flexDirection: "row", gap: 10 }}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.filterLabel}>Min Price (₹)</Text>
-                <TextInput
-                  style={styles.filterInput}
-                  value={minPrice}
-                  onChangeText={setMinPrice}
-                  keyboardType="numeric"
-                  placeholder="Any"
-                  placeholderTextColor={colors.slate400}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.filterLabel}>Max Price (₹)</Text>
-                <TextInput
-                  style={styles.filterInput}
-                  value={maxPrice}
-                  onChangeText={setMaxPrice}
-                  keyboardType="numeric"
-                  placeholder="Any"
-                  placeholderTextColor={colors.slate400}
-                />
-              </View>
-            </View>
-
-            <Text style={styles.filterLabel}>Bedrooms</Text>
-            <View style={styles.bhkRow}>
-              {["", "1", "2", "3", "4"].map((b) => {
-                const active = bedroomsFilter === b;
-                return (
-                  <Pressable
-                    key={b || "any"}
-                    style={[
-                      styles.filterPill,
-                      active && styles.filterPillActive,
-                    ]}
-                    onPress={() => setBedroomsFilter(b)}
-                  >
-                    <Text
-                      style={[
-                        styles.filterText,
-                        active && styles.filterTextActive,
-                      ]}
-                    >
-                      {b ? `${b}+` : "Any"}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={styles.inlineBtnRow}>
-              <Pressable
-                style={styles.resetBtn}
-                onPress={() => {
-                  setCityFilter("");
-                  setMinPrice("");
-                  setMaxPrice("");
-                  setBedroomsFilter("");
-                  setShowMoreFilters(false);
-                  void load(query, false, {
-                    city: "",
-                    minPrice: "",
-                    maxPrice: "",
-                    bedrooms: "",
-                  });
-                }}
-              >
-                <Text style={styles.resetText}>Reset</Text>
-              </Pressable>
-              <Pressable
-                style={styles.applyBtn}
-                onPress={() => {
-                  setShowMoreFilters(false);
-                  void load(query);
-                }}
-              >
-                <Text style={styles.applyText}>Apply Filters</Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
+        <SelectedFilterChips
+          filters={searchFilters}
+          onChange={commitFilters}
+          onClearAll={handleClearAllFilters}
+        />
       </View>
 
       {error ? (
         <View style={styles.centerBox}>
           <Ionicons name="cloud-offline-outline" size={38} color="#B91C1C" />
           <Text style={styles.errorText}>{error}</Text>
-          <Pressable style={styles.retryBtn} onPress={() => void load(query)}>
+          <Pressable
+            style={styles.retryBtn}
+            onPress={() => void load({ q: query, page: 1, append: false, refreshShortlist: true })}
+          >
             <Text style={styles.retryText}>Retry</Text>
           </Pressable>
         </View>
@@ -447,21 +551,32 @@ export default function ExploreScreen() {
         </View>
       ) : (
         <FlatList
-          data={filteredItems}
+          data={items}
           keyExtractor={(item) => String(item.id)}
           renderItem={renderCard}
           contentContainerStyle={styles.listContent}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => void load(query, true)}
+              onRefresh={() =>
+                void load({ q: query, page: 1, append: false, isRefresh: true, refreshShortlist: true })
+              }
               tintColor={colors.emerald}
             />
           }
           ListHeaderComponent={
             <Text style={styles.resultsCount}>
-              {filteredItems.length} propert{filteredItems.length === 1 ? "y" : "ies"} available
+              {pagination.total} propert{pagination.total === 1 ? "y" : "ies"} available
             </Text>
+          }
+          ListFooterComponent={
+            loadingMore ? (
+              <View style={styles.footerLoader}>
+                <ActivityIndicator size="small" color={colors.emerald} />
+              </View>
+            ) : undefined
           }
           ListEmptyComponent={
             <View style={styles.centerBox}>
@@ -726,4 +841,45 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   applyText: { color: colors.white, fontWeight: "700", fontSize: 13 },
+  sortRow: {
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+  },
+  sortLabelWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    marginRight: 2,
+  },
+  sortLabel: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.slate600,
+  },
+  sortPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: "#E2E8F0",
+    backgroundColor: colors.white,
+  },
+  sortPillActive: {
+    borderColor: colors.emerald,
+    backgroundColor: colors.emeraldSoft,
+  },
+  sortPillText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.slate600,
+  },
+  sortPillTextActive: {
+    color: colors.emeraldText,
+  },
+  footerLoader: {
+    paddingVertical: 16,
+    alignItems: "center",
+  },
 });

@@ -10,15 +10,16 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest<T>(
+export async function apiRequestWithMeta<T>(
   path: string,
   options: {
     method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
     body?: unknown;
     auth?: boolean;
+    signal?: AbortSignal;
   } = {}
-): Promise<T> {
-  const { method = "GET", body, auth = true } = options;
+): Promise<ApiResponse<T>> {
+  const { method = "GET", body, auth = true, signal } = options;
   const headers: Record<string, string> = {
     Accept: "application/json",
   };
@@ -42,9 +43,13 @@ export async function apiRequest<T>(
     res = await fetch(url, {
       method,
       headers,
+      signal,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw err;
+    }
     throw new ApiError(
       `Could not reach ${API_BASE_URL}. Make sure "npm run dev" is running and your phone is on the same Wi-Fi.`,
       0
@@ -59,5 +64,18 @@ export async function apiRequest<T>(
     );
   }
 
+  return json;
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: {
+    method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    body?: unknown;
+    auth?: boolean;
+    signal?: AbortSignal;
+  } = {}
+): Promise<T> {
+  const json = await apiRequestWithMeta<T>(path, options);
   return json.data as T;
 }

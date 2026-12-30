@@ -9,10 +9,69 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import * as ImagePicker from "expo-image-picker";
 import { uploadMobileImage, type UpsertListingPayload } from "@/api/myListings";
 import { resolveMediaUrl } from "@/utils/media";
 import { colors } from "@/theme/colors";
+
+function stepNumericValue(current: string, delta: number, allowEmptyOnZero = false): string {
+  const numeric = Number(current.replace(/[^0-9.]/g, ""));
+  const base = Number.isFinite(numeric) && current.trim() !== "" ? numeric : 0;
+  const next = Math.max(0, base + delta);
+  if (allowEmptyOnZero && next === 0) return "";
+  return String(next);
+}
+
+function NumberStepperInput({
+  value,
+  onChangeText,
+  step,
+  placeholder,
+  allowEmptyOnZero = false,
+}: {
+  value: string;
+  onChangeText: (val: string) => void;
+  step: number;
+  placeholder: string;
+  allowEmptyOnZero?: boolean;
+}) {
+  return (
+    <View style={styles.stepperWrap}>
+      <TextInput
+        style={styles.stepperInput}
+        value={value}
+        onChangeText={onChangeText}
+        keyboardType="numeric"
+        placeholder={placeholder}
+        placeholderTextColor={colors.slate400}
+      />
+      <View style={styles.stepperBtns}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.stepperBtn,
+            styles.stepperBtnTop,
+            pressed && styles.stepperBtnPressed,
+          ]}
+          onPress={() => onChangeText(stepNumericValue(value, step, allowEmptyOnZero))}
+          accessibilityLabel={`Increase by ${step}`}
+        >
+          <Ionicons name="chevron-up" size={13} color={colors.slate600} />
+        </Pressable>
+        <Pressable
+          style={({ pressed }) => [
+            styles.stepperBtn,
+            pressed && styles.stepperBtnPressed,
+          ]}
+          onPress={() => onChangeText(stepNumericValue(value, -step, allowEmptyOnZero))}
+          accessibilityLabel={`Decrease by ${step}`}
+        >
+          <Ionicons name="chevron-down" size={13} color={colors.slate600} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
 
 const STATUSES: Array<"DRAFT" | "ACTIVE" | "UNDER_OFFER" | "SOLD"> = [
   "DRAFT",
@@ -242,47 +301,40 @@ export default function PropertyForm({
       />
 
       <Text style={styles.label}>Price (INR, leave blank for Price on Request)</Text>
-      <TextInput
-        style={styles.input}
+      <NumberStepperInput
         value={price}
         onChangeText={setPrice}
-        keyboardType="numeric"
+        step={100000}
         placeholder="e.g. 12500000"
-        placeholderTextColor={colors.slate400}
+        allowEmptyOnZero
       />
 
       <View style={styles.row3}>
         <View style={styles.col}>
           <Text style={styles.label}>Beds</Text>
-          <TextInput
-            style={styles.input}
+          <NumberStepperInput
             value={bedrooms}
             onChangeText={setBedrooms}
-            keyboardType="numeric"
+            step={1}
             placeholder="3"
-            placeholderTextColor={colors.slate400}
           />
         </View>
         <View style={styles.col}>
           <Text style={styles.label}>Baths</Text>
-          <TextInput
-            style={styles.input}
+          <NumberStepperInput
             value={bathrooms}
             onChangeText={setBathrooms}
-            keyboardType="numeric"
+            step={1}
             placeholder="3"
-            placeholderTextColor={colors.slate400}
           />
         </View>
         <View style={styles.col}>
           <Text style={styles.label}>Sq Ft</Text>
-          <TextInput
-            style={styles.input}
+          <NumberStepperInput
             value={areaSqFt}
             onChangeText={setAreaSqFt}
-            keyboardType="numeric"
+            step={50}
             placeholder="1850"
-            placeholderTextColor={colors.slate400}
           />
         </View>
       </View>
@@ -425,6 +477,43 @@ const styles = StyleSheet.create({
     color: colors.slate900,
     backgroundColor: colors.white,
     marginBottom: 8,
+  },
+  stepperWrap: {
+    flexDirection: "row",
+    alignItems: "stretch",
+    borderWidth: 1,
+    borderColor: colors.slate300,
+    borderRadius: 10,
+    backgroundColor: colors.white,
+    marginBottom: 8,
+    overflow: "hidden",
+  },
+  stepperInput: {
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 9,
+    fontSize: 14,
+    color: colors.slate900,
+    minWidth: 0,
+  },
+  stepperBtns: {
+    width: 28,
+    borderLeftWidth: 1,
+    borderLeftColor: colors.slate300,
+    backgroundColor: "#F8FAFC",
+  },
+  stepperBtn: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 20,
+  },
+  stepperBtnTop: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.slate300,
+  },
+  stepperBtnPressed: {
+    backgroundColor: colors.emeraldSoft,
   },
   textArea: { minHeight: 90, textAlignVertical: "top" },
   chipRow: { gap: 8, paddingBottom: 10 },
